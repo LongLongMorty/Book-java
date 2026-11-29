@@ -430,6 +430,8 @@ ECS 公网 IP 与登录信息见本地未跟踪的 `密码.md`，本文不记录
 | 浏览器验收 | 书籍列表、数据大屏均正常渲染；数据大屏 KPI 24/62/16/8 |
 | 内存占用 | gaussdb 约 1.0 GB、Java 约 330 MB、Nginx 约 26 MB；`free` 可用约 2.1 GB |
 
+应用内“立即备份”已改为 Gauss 可用：后端通过 `/opt/book-app/bin/gs_dump.sh` 调用 `gs_dump`，生成 plain SQL；`02` 将 schema/表/序列/函数所有权转给 `book_app`，`03` 创建包装脚本。恢复仍在服务器侧用 `gs_restore`，避免应用账号缺少 DDL 权限。
+
 ### 11.2 实际踩到的坑与处理
 
 1. **`libopenblas.so.0` 缺失**：HCE 3.0 的 openGauss 极简版依赖 openblas，`gaussdb -V` 会报错，`install.sh` 段错误。执行 `dnf install -y openblas` 后解决；`01-install-opengauss.sh` 已加入该依赖。

@@ -90,7 +90,7 @@ curl -s http://127.0.0.1/book/user/login/check
 
 ## 备份与恢复
 
-应用内“立即备份”只支持 MySQL；Gauss 环境会明确提示改用数据库工具。Gauss 备份用服务器侧 `gs_dump`：
+应用内“立即备份”现在支持 Gauss：后端通过 `BOOK_GAUSS_DUMP=/opt/book-app/bin/gs_dump.sh` 调用 `gs_dump`，生成 `.sql`，列表/下载/删除沿用原界面。`02` 会把 schema、表、序列、函数所有权转给 `book_app`，`03` 会创建 `gs_dump` 包装脚本。恢复仍在服务器用 `gs_restore`。服务器侧定时备份：
 
 ```bash
 mkdir -p /opt/book-backup

@@ -46,7 +46,7 @@
 
 管理员登录后进入「系统管理 → 数据备份」，可以：
 
-- 立即备份数据库，生成 `.sql` 文件
+- 立即备份数据库，生成 `.sql` 文件（MySQL 使用 `mysqldump`，Gauss 使用 `gs_dump`）
 - 下载、删除备份
 - 从备份恢复数据库（恢复前会自动生成一份 `before-restore` 安全备份）
 - 恢复完成后需要重新登录
@@ -66,9 +66,9 @@ book:
 
 ### Gauss/openGauss 环境备份
 
-应用内“立即备份”基于 `mysqldump`，只适用于 MySQL；Gauss 环境会提示改用数据库自带工具。
+应用内“立即备份”已支持 Gauss：后端检测到 `jdbc:postgresql` 时调用 `gs_dump` 生成 plain SQL，备份列表、下载、删除沿用原界面。恢复仍在服务器用 `gs_restore`，因为恢复需要 DDL/对象所有权。
 
-Gauss 使用服务器侧 `gs_dump`，脚本见 `deploy/ecs/backup-gauss.sh`：
+定时备份使用服务器侧脚本 `deploy/ecs/backup-gauss.sh`：
 
 ```bash
 su - omm -c /opt/book-backup/backup.sh

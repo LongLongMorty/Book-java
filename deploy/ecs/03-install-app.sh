@@ -32,8 +32,24 @@ nginx -v 2>&1
 log "2. 创建运行用户和目录"
 getent group bookapp >/dev/null || groupadd -r bookapp
 id bookapp >/dev/null 2>&1 || useradd -r -g bookapp -d /opt/book-app -s /sbin/nologin bookapp
-mkdir -p /opt/book-app/uploads /opt/book-app/backup /opt/book-web
+mkdir -p /opt/book-app/uploads /opt/book-app/backup /opt/book-app/bin /opt/book-web
 chown -R bookapp:bookapp /opt/book-app
+
+# gs_dump 包装脚本：只给子进程设置 openGauss 环境，避免污染 Java 进程
+getent group dbgrp >/dev/null || groupadd dbgrp
+usermod -aG dbgrp bookapp
+if [ -d /opt/software/openGauss ]; then
+  chmod g+x /opt/software/openGauss
+fi
+cat >/opt/book-app/bin/gs_dump.sh <<'EOF'
+#!/bin/bash
+export GAUSSHOME=/opt/software/openGauss
+export LD_LIBRARY_PATH="$GAUSSHOME/lib:${LD_LIBRARY_PATH:-}"
+export PATH="$GAUSSHOME/bin:$PATH"
+exec "$GAUSSHOME/bin/gs_dump" "$@"
+EOF
+chown bookapp:bookapp /opt/book-app/bin/gs_dump.sh
+chmod 750 /opt/book-app/bin/gs_dump.sh
 
 log "3. 解压前端"
 tar -xzf /opt/book-web.tar.gz -C /opt/book-web
@@ -48,6 +64,7 @@ BOOK_DB_USERNAME=book_app
 BOOK_DB_PASSWORD="${APP_PWD}"
 BOOK_UPLOAD_DIR=/opt/book-app/uploads
 BOOK_BACKUP_DIR=/opt/book-app/backup
+BOOK_GAUSS_DUMP=/opt/book-app/bin/gs_dump.sh
 EOF
 chmod 600 /etc/book-app.env
 
@@ -74,7 +91,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now book-backend
+systemctl enable book-backend
+systemctl restart book-backend
 
 log "6. 等待后端 8088"
 READY=0

@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -39,15 +40,16 @@ import java.util.stream.Stream;
  *
  * 说明：
  * - 备份文件落在本地目录，不新增数据库表；
- * - 使用 mysqldump / mysql 客户端，连接信息从当前数据源读取；
- * - 恢复前自动生成一份 before-restore 安全备份。
+ * - MySQL 使用 mysqldump / mysql 客户端，Gauss 使用 gs_dump 生成 plain SQL；
+ * - 连接信息从当前数据源读取；
+ * - 恢复前自动生成一份 before-restore 安全备份；Gauss 恢复请在服务器使用 gs_restore。
  */
 @Slf4j
 @Service
 public class BackupServiceImpl implements BackupService {
 
     private static final Pattern SAFE_NAME = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]*\\.sql$");
-    private static final Pattern JDBC_URL = Pattern.compile("jdbc:mysql://([^/:?]+)(?::(\\d+))?/([^?]+)");
+    private static final Pattern JDBC_URL = Pattern.compile("jdbc:(mysql|postgresql)://([^/:?]+)(?::(\\d+))?/([^?]+)");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter FILE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
 
@@ -59,6 +61,13 @@ public class BackupServiceImpl implements BackupService {
 
     @Value("${book.backup.mysql:mysql}")
     private String mysqlCommand;
+
+    /**
+     * Gauss/openGauss 的 gs_dump 包装脚本。脚本负责设置 GAUSSHOME/LD_LIBRARY_PATH，
+     * 避免把这些变量加到 Java 进程上。
+     */
+    @Value("${book.backup.gauss-dump:gs_dump}")
+    private String gaussDumpCommand;
 
     /**
      * 可选的恢复专用账号。MySQL 开启 binlog 时，恢复包含触发器的备份需要 SUPER 权限，
@@ -94,7 +103,9 @@ public class BackupServiceImpl implements BackupService {
 
     @Override
     public BackupFileInfo create() {
-        ensureMysqlBackupSupported();
+        if (isGauss()) {
+            return gaussDump("backup");
+        }
         return dump("backup");
     }
 
@@ -111,7 +122,10 @@ public class BackupServiceImpl implements BackupService {
 
     @Override
     public void restore(String name) {
-        ensureMysqlBackupSupported();
+        if (isGauss()) {
+            throw new BasicException(400,
+                    "Gauss 环境请在服务器上使用 gs_restore 恢复，恢复前先停止 book-backend");
+        }
         Path file = resolveBackup(name);
         boolean useRestoreAccount = StringUtils.hasText(restoreUsername);
         preflightRestore(file, useRestoreAccount);
@@ -178,15 +192,50 @@ public class BackupServiceImpl implements BackupService {
         return resolveBackup(name).toFile();
     }
 
-    /**
-     * 应用内备份当前基于 mysqldump/mysql，Gauss/PostgreSQL 环境先明确提示，
-     * 避免执行 MySQL 命令产生误导性错误。
-     */
-    private void ensureMysqlBackupSupported() {
+    private boolean isGauss() {
         String url = dataSourceProperties.getUrl();
-        if (url != null && url.startsWith("jdbc:postgresql:")) {
-            throw new BasicException(400,
-                    "当前为 Gauss/PostgreSQL 环境，应用内备份暂只支持 MySQL，请使用数据库自带备份工具");
+        return url != null && url.startsWith("jdbc:postgresql:");
+    }
+
+    /**
+     * Gauss 使用 gs_dump 生成 plain SQL，沿用现有 .sql 列表/下载逻辑。
+     * 恢复仍建议在服务器上用 gs_restore 执行，避免应用账号缺少 DDL/所有权。
+     */
+    private BackupFileInfo gaussDump(String prefix) {
+        Path root = backupRoot();
+        String name = prefix + "-" + LocalDateTime.now().format(FILE_TIME_FORMAT) + ".sql";
+        Path target = root.resolve(name);
+        try {
+            JdbcInfo info = parseJdbcUrl(dataSourceProperties.getUrl());
+            List<String> command = new ArrayList<>();
+            command.add(gaussDumpCommand);
+            command.add("-h");
+            command.add(info.host);
+            command.add("-p");
+            command.add(String.valueOf(info.port));
+            command.add("-U");
+            command.add(dataSourceProperties.getUsername());
+            if (StringUtils.hasText(dataSourceProperties.getPassword())) {
+                command.add("-W");
+                command.add(dataSourceProperties.getPassword());
+            }
+            command.add("-F");
+            command.add("p");
+            command.add("-f");
+            command.add(target.toAbsolutePath().toString());
+            command.add(info.database);
+
+            CommandResult result = run(command, null);
+            if (result.exitCode != 0 || !Files.exists(target) || Files.size(target) == 0) {
+                Files.deleteIfExists(target);
+                log.error("Gauss 备份失败: {}", result.trimmedOutput());
+                throw new BasicException(500, "备份失败：" + result.trimmedOutput());
+            }
+            return toInfo(target);
+        } catch (IOException e) {
+            log.error("创建 Gauss 备份失败", e);
+            deleteQuietly(target);
+            throw new BasicException(500, "备份失败：无法写入备份文件");
         }
     }
 
@@ -248,9 +297,11 @@ public class BackupServiceImpl implements BackupService {
         if (!matcher.find()) {
             throw new BasicException(500, "无法解析数据库连接地址");
         }
-        String host = matcher.group(1);
-        int port = matcher.group(2) == null ? 3306 : Integer.parseInt(matcher.group(2));
-        String database = matcher.group(3);
+        String scheme = matcher.group(1);
+        String host = matcher.group(2);
+        int defaultPort = "postgresql".equals(scheme) ? 5432 : 3306;
+        int port = matcher.group(3) == null ? defaultPort : Integer.parseInt(matcher.group(3));
+        String database = matcher.group(4);
         return new JdbcInfo(host, port, database);
     }
 
@@ -266,8 +317,15 @@ public class BackupServiceImpl implements BackupService {
     }
 
     private CommandResult run(List<String> command, Path input) {
+        return run(command, input, null);
+    }
+
+    private CommandResult run(List<String> command, Path input, Map<String, String> extraEnv) {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectErrorStream(true);
+        if (extraEnv != null) {
+            builder.environment().putAll(extraEnv);
+        }
         if (input != null) {
             builder.redirectInput(input.toFile());
         }
@@ -293,7 +351,7 @@ public class BackupServiceImpl implements BackupService {
             return new CommandResult(process.exitValue(), output.toString());
         } catch (IOException e) {
             log.error("执行数据库客户端失败", e);
-            throw new BasicException(500, "执行数据库客户端失败，请确认 mysqldump/mysql 已安装");
+            throw new BasicException(500, "执行数据库客户端失败，请确认备份客户端已安装");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (process != null) {

@@ -88,6 +88,11 @@ chmod 600 /tmp/grant.sql
 chown omm:dbgrp /tmp/grant.sql
 su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d digital_book -p 5432 -v ON_ERROR_STOP=1 -f /tmp/grant.sql"
 
+log "5.1 把业务对象所有权转给 book_app"
+env -u LD_LIBRARY_PATH curl -fsSL "$BASE/deploy/ecs/transfer-owner.sql" -o /tmp/transfer-owner.sql
+chown omm:dbgrp /tmp/transfer-owner.sql
+su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d digital_book -p 5432 -v ON_ERROR_STOP=1 -f /tmp/transfer-owner.sql"
+
 log "6. 数据量核对"
 cat >/tmp/counts.sql <<'SQL'
 SELECT 'book' AS t, count(*) FROM digital_book.book
@@ -102,7 +107,7 @@ SQL
 chown omm:dbgrp /tmp/counts.sql
 su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d digital_book -p 5432 -f /tmp/counts.sql"
 
-rm -f /tmp/init-db.sql /tmp/check_user.sql /tmp/check_db.sql /tmp/check_book.sql /tmp/grant.sql /tmp/counts.sql
+rm -f /tmp/init-db.sql /tmp/check_user.sql /tmp/check_db.sql /tmp/check_book.sql /tmp/grant.sql /tmp/counts.sql /tmp/transfer-owner.sql
 chmod 600 "$APP_PWD_FILE" 2>/dev/null || true
 
 log "完成"

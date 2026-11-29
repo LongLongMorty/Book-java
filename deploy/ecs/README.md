@@ -10,6 +10,7 @@
 | `02-init-db.sh` | 创建 `book_app`/`digital_book`、导入表结构和演示数据、授权 |
 | `03-install-app.sh` | 安装 JDK/Nginx、部署 war 和前端、配置 systemd 与 Nginx |
 | `04-install-ha-demo.sh` | 安装网站内 HA 演练脚本与最小 sudo 权限（仅课程演示） |
+| `ha-demo-init.sh` | 演练后把 `.197` 恢复为 Primary、`.237` 恢复为 Standby |
 
 ## 标准流程
 
@@ -146,7 +147,23 @@ http://<ECS_PUBLIC_IP>/#/sys/ha
 
 ### 恢复初始主备
 
-页面不提供重置按钮。演练后按以下顺序恢复，避免双主：
+页面不提供重置按钮。演练后推荐直接执行初始化脚本：
+
+```bash
+scp deploy/ecs/ha-demo-init.sh root@192.168.0.237:/opt/book-app/bin/ha-demo-init.sh
+ssh root@192.168.0.237 'chmod 700 /opt/book-app/bin/ha-demo-init.sh; /opt/book-app/bin/ha-demo-init.sh'
+```
+
+脚本会：
+
+1. 先把 `.237` 当前主库 `gs_dump` 到 `/home/omm/pre-init-*.sql`；
+2. 停止 `.237`；
+3. 启动 `.197` 旧主库；
+4. 清空 `.237` 数据目录，从 `.197` 做 `gs_basebackup`；
+5. 配置 `.237` 为 standby 并启动；
+6. 等待复制 100%，清理演练日志。
+
+也可以手工按以下顺序恢复，避免双主：
 
 1. `.237` 当前主库先 `gs_dump` 安全备份；
 2. 停止 `.237` gaussdb；

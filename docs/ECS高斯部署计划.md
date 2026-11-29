@@ -693,7 +693,19 @@ RESULT=SUCCESS
 
 ### 13.5 恢复到初始主备（手工）
 
-本次没有做页面上的“一键重置”。演练后如需再次演示，按以下顺序恢复，避免双主：
+本次没有做页面上的“一键重置”，但提供了服务器侧初始化脚本，演练后可直接把环境恢复为
+`.197` Primary / `.237` Standby。
+
+```bash
+scp deploy/ecs/ha-demo-init.sh root@192.168.0.237:/opt/book-app/bin/ha-demo-init.sh
+ssh root@192.168.0.237 'chmod 700 /opt/book-app/bin/ha-demo-init.sh; /opt/book-app/bin/ha-demo-init.sh'
+```
+
+脚本会先把 `.237` 当前主库 `gs_dump` 到 `/home/omm/pre-init-*.sql`，再停止 `.237`、
+启动 `.197` 旧主库、清空 `.237` 并从 `.197` 做 `gs_basebackup`，最后以 standby 启动
+`.237`，等待复制 100%，并清空演练日志。
+
+手工恢复顺序（脚本不可用时）：
 
 1. 在 `.237` 当前主库做 `gs_dump` 安全备份；
 2. 停止 `.237` 的 gaussdb；

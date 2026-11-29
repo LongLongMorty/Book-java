@@ -456,3 +456,91 @@ su - omm -c "gs_dump -d digital_book -p 5432 -F c -f /opt/book-backup/digital_bo
 ```
 
 浏览器访问 `http://<ECS_PUBLIC_IP>/`，演示账号 `admin / 123456`。
+
+## 12. 主备 + failover 演练记录（2026-11-29）
+
+### 12.1 当前拓扑
+
+```text
+主库 ECS：<PRIMARY_PRIVATE_IP>（原 192.168.0.237）
+备库 ECS：<STANDBY_PRIVATE_IP>（192.168.0.197）
+同 VPC/subnet，Huawei Cloud EulerOS 3.0，openGauss 7.0.0
+主库数据目录：/opt/software/openGauss/data/single_node
+```
+
+端口：
+
+```text
+5432  data
+5433  replication
+5434  heartbeat
+```
+
+### 12.2 实际演练结果
+
+1. 主库写入标记数据 `HA-TEST-001`。
+2. 备库 `gs_ctl query` 确认 `local_role: Standby`、`db_state: Normal`、`sync_percent: 100%`。
+3. 主库执行 `gs_ctl stop -D $GAUSSHOME/data/single_node -m fast`。
+4. 备库执行：
+
+```bash
+gs_ctl failover -D $GAUSSHOME/data/single_node
+gs_ctl query -D $GAUSSHOME/data/single_node
+```
+
+确认备库变为 `local_role: Primary`、`db_state: Normal`。
+
+5. 业务终端从原主库 ECS 用 `gsql` 连接新主库 `<STANDBY_PRIVATE_IP>:5432`，用 `book_app` 执行：
+
+```sql
+SELECT * FROM digital_book.book WHERE isbn = 'HA-TEST-001';
+INSERT INTO digital_book.book(book_name, book_author, isbn, stock)
+VALUES ('ha-after', 'tester', 'HA-AFTER-001', 1);
+```
+
+查询到切换前数据，插入成功，书 id=58。
+
+6. 网站后端重新指向新主库后，公网首页 200，`admin` 登录 200，仪表盘正常；馆藏变为 26（新增两条测试数据）。
+
+### 12.3 关键坑：openGauss 7.0 禁止初始用户远程连接
+
+直接用 `omm` 做备库 walreceiver 连接主库会报：
+
+```text
+FATAL: Forbid remote connection with initial user.
+```
+
+`gs_basebackup` 用 `omm` 远程连接也会报同样错误。处理方式：
+
+1. 主库创建非初始用户 `repl_user`（`SYSADMIN`），用于 `gs_basebackup`：
+
+```sql
+CREATE USER repl_user WITH PASSWORD '<REPL_PASSWORD>' SYSADMIN;
+```
+
+2. 备库到主库建立 SSH 隧道：
+
+```text
+备库 127.0.0.1:15432 -> 主库 127.0.0.1:5432
+备库 127.0.0.1:15433 -> 主库 127.0.0.1:5433
+备库 127.0.0.1:15434 -> 主库 127.0.0.1:5434
+```
+
+3. 备库 `replconninfo1` 指向隧道：
+
+```text
+remotehost=127.0.0.1 remoteport=15433 remoteheartbeatport=15434 remoteservice=15432
+```
+
+这样主库看到的是本地连接，允许 `omm`；备库 walreceiver 使用 `omm`，内部维护也正常。SSH 隧道用 systemd 服务 `gauss-tunnel.service` 保持。
+
+> 这是手工极简版主备的兼容性绕行方案，不是生产级 HA；生产环境应使用 openGauss 企业版 CM/OM 或三节点 DCM/DCF，并配置 VIP/ELB。
+
+### 12.4 当前状态
+
+- 备库 `192.168.0.197` 已升为新主库；
+- 原主库 `192.168.0.237` 的 gaussdb 已停止；
+- 原主库 ECS 上的 `book-backend` 已改为连接 `192.168.0.197:5432`，网站继续可访问；
+- 原 `/etc/book-app.env` 已备份为 `/etc/book-app.env.bak`；
+- 备库上的 `gauss-tunnel.service` 仍保留，指向原主库的 SSH 隧道；
+- 旧主恢复为备库需要重新做 basebackup/反向隧道，本次未做。

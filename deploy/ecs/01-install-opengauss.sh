@@ -109,9 +109,11 @@ log "7. 安装 openGauss（需要输入 omm 数据库密码）"
 if [ -d "$INSTALL_ROOT/data/single_node" ]; then
   echo "检测到已安装数据目录，跳过 install.sh，仅做验证。"
 else
-  echo "密码要求：至少 8 位，包含大小写字母、数字、特殊字符中的三类；不要包含单引号。"
-  read -rsp "请输入 openGauss omm 密码: " GAUSS_PWD
-  echo
+  if [ -z "${GAUSS_PWD:-}" ]; then
+    echo "密码要求：至少 8 位，包含大小写字母、数字、特殊字符中的三类；不要包含单引号。"
+    read -rsp "请输入 openGauss omm 密码: " GAUSS_PWD
+    echo
+  fi
   [ -n "$GAUSS_PWD" ] || fail "密码不能为空"
   QUOTED=$(printf '%q' "$GAUSS_PWD")
 

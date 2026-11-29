@@ -1,0 +1,97 @@
+# ECS 部署脚本（原生 openGauss 7.0.0 极简版）
+
+适用于 Huawei Cloud EulerOS 3.0（兼容 openEuler 24.03 LTS SP1）/ 2C4G 及以上。
+
+## 脚本顺序
+
+| 脚本 | 作用 |
+| --- | --- |
+| `01-install-opengauss.sh` | 系统准备、安装依赖、下载并安装 openGauss 7.0.0、基础验证 |
+| `02-init-db.sh` | 创建 `book_app`/`digital_book`、导入表结构和演示数据、授权 |
+| `03-install-app.sh` | 安装 JDK/Nginx、部署 war 和前端、配置 systemd 与 Nginx |
+
+## 标准流程
+
+### 1. 安装 openGauss
+
+root 登录 ECS 后执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LongLongMorty/Book-java/main/deploy/ecs/01-install-opengauss.sh -o /root/01-install-opengauss.sh
+bash /root/01-install-opengauss.sh
+```
+
+执行中会提示输入 `omm` 数据库密码。完成后应看到：
+
+```text
+db_state : Normal
+```
+
+### 2. 建库、建账号、导入数据
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LongLongMorty/Book-java/main/deploy/ecs/02-init-db.sh -o /root/02-init-db.sh
+bash /root/02-init-db.sh
+```
+
+会提示输入 `book_app` 数据库密码，并写入 `/root/.gauss_app_pwd`（600）。完成后核对：
+
+```text
+book=24  book_detail=24  u_user=8  borrow_info=16  user_log=34
+```
+
+### 3. 本地构建并上传
+
+在本地仓库执行：
+
+```bash
+cd book-java
+mvn clean package -DskipTests
+
+cd ../book-vue
+npm run build
+```
+
+上传 war：
+
+```bash
+scp book-java/target/digital-book-service.war root@<ECS_IP>:/opt/book-app/
+```
+
+前端排除 `.map` 后打包上传：
+
+```bash
+tar -czf book-web.tar.gz --exclude='*.map' -C book-vue/dist .
+scp book-web.tar.gz root@<ECS_IP>:/opt/
+```
+
+确认 `book-vue/dist/api.config.json` 为：
+
+```json
+{"BASE_URL": ""}
+```
+
+### 4. 部署后端与 Nginx
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LongLongMorty/Book-java/main/deploy/ecs/03-install-app.sh -o /root/03-install-app.sh
+bash /root/03-install-app.sh
+```
+
+完成后：
+
+```bash
+systemctl status book-backend --no-pager
+systemctl status nginx --no-pager
+curl -s http://127.0.0.1/book/user/login/check
+```
+
+浏览器访问 `http://<ECS_IP>/`，账号 `admin / 123456`。
+
+## 注意事项
+
+- 华为云安全组放行 22、80；8088/5432 不要对公网开放。
+- 所有密码只放 `/etc/book-app.env`（600）或本地 `密码.md`，不要提交到仓库。
+- 2C4G 内存紧张时，按 `docs/ECS高斯部署计划.md` 降低 `shared_buffers` / JVM `-Xmx`。
+- 若 `01` 的 `install.sh` 返回非 0，但 `gs_ctl query` 显示 `db_state : Normal`，通常是极简版最后导入示例 SQL 的已知段错误，可继续执行 `02`。
+- 应用内“系统备份”在 Gauss 下不可用，使用 `gs_dump`。

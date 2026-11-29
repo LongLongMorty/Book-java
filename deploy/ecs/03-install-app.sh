@@ -134,6 +134,11 @@ server {
 }
 EOF
 
+# 系统默认 server 也用了 server_name _，会与本项目冲突；改掉默认名称
+if grep -qE '^[[:space:]]*server_name[[:space:]]+_;' /etc/nginx/nginx.conf; then
+  sed -i '0,/server_name  _;/s//server_name  default.invalid;/' /etc/nginx/nginx.conf
+fi
+
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx

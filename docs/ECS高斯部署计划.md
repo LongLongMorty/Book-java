@@ -410,3 +410,47 @@ docker run -d --name book-gauss \
 4. ECS 是否已预装 JDK 11 和 Nginx；预检命令会给出结果。
 
 > 安全约定：数据库密码、应用账号密码只放 `/etc/book-app.env`（600）和部署时输入，不写进仓库、不贴在聊天记录里。
+
+## 11. 实际部署记录（2026-11-29）
+
+ECS 公网 IP 与登录信息见本地未跟踪的 `密码.md`，本文不记录密码和公网地址。
+
+### 11.1 实际结果
+
+| 项目 | 结果 |
+| --- | --- |
+| 系统 | Huawei Cloud EulerOS 3.0 (x86_64) |
+| 规格 | 2 vCPU / 3.7 GiB 可用内存 / 40 GiB 系统盘 / 2 GiB swap |
+| openGauss | 7.0.0 build 2397a86f，`/opt/software/openGauss/data/single_node`，监听 `127.0.0.1:5432` |
+| 数据库 | `digital_book`，owner `book_app`，schema `digital_book` |
+| 数据量 | book 24、book_detail 24、u_user 8、user_role 8、role_privilege 3、borrow_info 16、user_log 34 |
+| 后端 | systemd `book-backend`，`/opt/book-app/digital-book-service.war`，`127.0.0.1:8088` |
+| 前端 | `/opt/book-web`，Nginx 80 反代，`BASE_URL=""` |
+| 公网验收 | 首页 200、登录 200、仪表盘 200、书籍分页 total=24、借阅 total=16 |
+| 浏览器验收 | 书籍列表、数据大屏均正常渲染；数据大屏 KPI 24/62/16/8 |
+| 内存占用 | gaussdb 约 1.0 GB、Java 约 330 MB、Nginx 约 26 MB；`free` 可用约 2.1 GB |
+
+### 11.2 实际踩到的坑与处理
+
+1. **`libopenblas.so.0` 缺失**：HCE 3.0 的 openGauss 极简版依赖 openblas，`gaussdb -V` 会报错，`install.sh` 段错误。执行 `dnf install -y openblas` 后解决；`01-install-opengauss.sh` 已加入该依赖。
+2. **系统 `curl` 被 openGauss 旧 `libcurl` 顶掉**：在导出 `LD_LIBRARY_PATH=$GAUSSHOME/lib` 后，`curl` 报 `undefined symbol: curl_easy_header`。下载 SQL 时改用 `env -u LD_LIBRARY_PATH curl`；`02-init-db.sh` 已修正。
+3. **`install.sh` 最后返回 139**：数据库已 `db_state : Normal`，段错误发生在极简版最后导入示例 SQL 的阶段。`01-install-opengauss.sh` 现在把非 0 返回视为警告，并以 `gs_ctl query` 的 `db_state` 为准。
+4. **`gsql -f` 输出带 `total time`**：脚本里用 `tail -1` 取计数会拿到 `total time`，已改为匹配纯数字行。
+5. **Nginx 默认 server 冲突**：`/etc/nginx/nginx.conf` 自带 `server_name _;`，与项目 `book.conf` 冲突；已将默认块改为 `server_name default.invalid;`，`03-install-app.sh` 已加入该清理。
+6. **`ulimit -n 1000000` 超过 hard limit**：极简版写入 `/home/omm/.bashrc` 的值过大，启动时提示 `Operation not permitted`；脚本已改为 65535。
+
+### 11.3 当前运维入口
+
+```bash
+systemctl status book-backend --no-pager
+systemctl status nginx --no-pager
+su - omm -c 'export GAUSSHOME=/opt/software/openGauss; export LD_LIBRARY_PATH=$GAUSSHOME/lib:$LD_LIBRARY_PATH; export PATH=$GAUSSHOME/bin:$PATH; gs_ctl query -D $GAUSSHOME/data/single_node'
+```
+
+备份：
+
+```bash
+su - omm -c "gs_dump -d digital_book -p 5432 -F c -f /opt/book-backup/digital_book_$(date +%F).dump"
+```
+
+浏览器访问 `http://<ECS_PUBLIC_IP>/`，演示账号 `admin / 123456`。

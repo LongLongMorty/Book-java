@@ -14,7 +14,14 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || fail "请用 root 执行"
 
 APP_PWD_FILE=/root/.gauss_app_pwd
-[ -s "$APP_PWD_FILE" ] || fail "缺少 $APP_PWD_FILE（book_app 密码文件）"
+if [ ! -s "$APP_PWD_FILE" ]; then
+  echo "密码要求：至少 8 位，包含大小写字母、数字、特殊字符中的三类；不要包含单引号。"
+  read -rsp "设置 book_app 数据库密码: " APP_PWD
+  echo
+  [ -n "$APP_PWD" ] || fail "book_app 密码为空"
+  printf '%s' "$APP_PWD" > "$APP_PWD_FILE"
+  chmod 600 "$APP_PWD_FILE"
+fi
 APP_PWD=$(tr -d '\r\n' < "$APP_PWD_FILE")
 [ -n "$APP_PWD" ] || fail "book_app 密码为空"
 APP_PWD_SQL=${APP_PWD//\'/\'\'}

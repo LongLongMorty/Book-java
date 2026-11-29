@@ -2,6 +2,7 @@ package com.bit.dbs.vo;
 
 import lombok.Data;
 
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -41,6 +42,7 @@ public class DashboardData {
 
     @Data
     public static class RecentLog {
+        private Date actionTime;
         private String time;
         private String userName;
         private String description;

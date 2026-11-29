@@ -2,6 +2,7 @@ package com.bit.dbs.mapper;
 
 import com.bit.dbs.vo.DashboardData;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
@@ -21,7 +22,11 @@ public interface DashboardMapper {
 
     Long countTodayActions();
 
-    List<DashboardData.TrendPoint> selectBorrowTrend();
+    /**
+     * 返回指定时间之后的所有借阅时间戳，按日期聚合在 Java 侧完成，
+     * 避免依赖 MySQL 的 from_unixtime/date_format，兼容 Gauss/PostgreSQL。
+     */
+    List<Long> selectBorrowTimes(@Param("startMs") long startMs);
 
     List<DashboardData.NameValue> selectTopBooks();
 

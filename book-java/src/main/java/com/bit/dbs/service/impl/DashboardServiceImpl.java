@@ -6,7 +6,9 @@ import com.bit.dbs.vo.DashboardData;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,27 +35,41 @@ public class DashboardServiceImpl implements DashboardService {
         kpi.setTodayActions(nvl(dashboardMapper.countTodayActions()));
         data.setKpi(kpi);
 
-        data.setBorrowTrend(buildTrend(dashboardMapper.selectBorrowTrend()));
+        long startMs = LocalDate.now()
+                .minusDays(TREND_DAYS - 1)
+                .atStartOfDay(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli();
+        data.setBorrowTrend(buildTrend(dashboardMapper.selectBorrowTimes(startMs)));
         data.setTopBooks(safeList(dashboardMapper.selectTopBooks()));
         data.setStockTop(safeList(dashboardMapper.selectStockTop()));
         data.setRoleDistribution(safeList(dashboardMapper.selectRoleDistribution()));
         data.setActionDistribution(safeList(dashboardMapper.selectActionDistribution()));
-        data.setRecentLogs(safeLogs(dashboardMapper.selectRecentLogs()));
+
+        List<DashboardData.RecentLog> logs = safeLogs(dashboardMapper.selectRecentLogs());
+        formatLogTimes(logs);
+        data.setRecentLogs(logs);
         return data;
     }
 
     /**
-     * 数据库只返回有借阅的日期，这里补齐最近 14 天，保证折线连续。
+     * 数据库只返回借阅时间戳，这里按本地日期聚合并补齐最近 14 天，
+     * 避免在 SQL 里使用 MySQL 专用的 from_unixtime/date_format。
      */
-    private List<DashboardData.TrendPoint> buildTrend(List<DashboardData.TrendPoint> rows) {
-        Map<String, Long> counts = new HashMap<>();
+    private List<DashboardData.TrendPoint> buildTrend(List<Long> rows) {
+        Map<LocalDate, Long> counts = new HashMap<>();
         if (rows != null) {
-            for (DashboardData.TrendPoint row : rows) {
-                counts.put(row.getDate(), row.getCount() == null ? 0L : row.getCount());
+            for (Long timestamp : rows) {
+                if (timestamp == null) {
+                    continue;
+                }
+                LocalDate day = Instant.ofEpochMilli(timestamp)
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate();
+                counts.merge(day, 1L, Long::sum);
             }
         }
 
-        DateTimeFormatter keyFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
         DateTimeFormatter labelFormatter = DateTimeFormatter.ofPattern("MM-dd");
         LocalDate today = LocalDate.now();
 
@@ -62,10 +78,22 @@ public class DashboardServiceImpl implements DashboardService {
             LocalDate day = today.minusDays(i);
             DashboardData.TrendPoint point = new DashboardData.TrendPoint();
             point.setDate(day.format(labelFormatter));
-            point.setCount(counts.getOrDefault(day.format(keyFormatter), 0L));
+            point.setCount(counts.getOrDefault(day, 0L));
             result.add(point);
         }
         return result;
+    }
+
+    private void formatLogTimes(List<DashboardData.RecentLog> logs) {
+        DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        for (DashboardData.RecentLog log : logs) {
+            if (log.getActionTime() != null) {
+                log.setTime(log.getActionTime().toInstant()
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDateTime()
+                        .format(timeFormatter));
+            }
+        }
     }
 
     private List<DashboardData.NameValue> safeList(List<DashboardData.NameValue> list) {

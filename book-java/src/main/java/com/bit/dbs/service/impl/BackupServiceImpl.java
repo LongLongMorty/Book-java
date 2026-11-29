@@ -94,6 +94,7 @@ public class BackupServiceImpl implements BackupService {
 
     @Override
     public BackupFileInfo create() {
+        ensureMysqlBackupSupported();
         return dump("backup");
     }
 
@@ -110,6 +111,7 @@ public class BackupServiceImpl implements BackupService {
 
     @Override
     public void restore(String name) {
+        ensureMysqlBackupSupported();
         Path file = resolveBackup(name);
         boolean useRestoreAccount = StringUtils.hasText(restoreUsername);
         preflightRestore(file, useRestoreAccount);
@@ -174,6 +176,18 @@ public class BackupServiceImpl implements BackupService {
     @Override
     public File getFile(String name) {
         return resolveBackup(name).toFile();
+    }
+
+    /**
+     * 应用内备份当前基于 mysqldump/mysql，Gauss/PostgreSQL 环境先明确提示，
+     * 避免执行 MySQL 命令产生误导性错误。
+     */
+    private void ensureMysqlBackupSupported() {
+        String url = dataSourceProperties.getUrl();
+        if (url != null && url.startsWith("jdbc:postgresql:")) {
+            throw new BasicException(400,
+                    "当前为 Gauss/PostgreSQL 环境，应用内备份暂只支持 MySQL，请使用数据库自带备份工具");
+        }
     }
 
     private BackupFileInfo dump(String prefix) {

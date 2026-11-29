@@ -22,6 +22,8 @@ server:
 
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*Mapper.xml
+  # MySQL / POSTGRE_SQL；Gauss profile 会覆盖为 POSTGRE_SQL
+  db-type: MYSQL
 # 日志级别
 logging:
   level:

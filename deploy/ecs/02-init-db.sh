@@ -50,8 +50,8 @@ printf "SELECT count(*) FROM pg_roles WHERE rolname='book_app';\n" >/tmp/check_u
 printf "SELECT count(*) FROM pg_database WHERE datname='digital_book';\n" >/tmp/check_db.sql
 chown omm:dbgrp /tmp/check_user.sql /tmp/check_db.sql
 
-USER_OK=$(su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d postgres -p 5432 -tA -f /tmp/check_user.sql" 2>/dev/null | tail -1 | tr -d '[:space:]')
-DB_OK=$(su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d postgres -p 5432 -tA -f /tmp/check_db.sql" 2>/dev/null | tail -1 | tr -d '[:space:]')
+USER_OK=$(su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d postgres -p 5432 -tA -f /tmp/check_user.sql" 2>/dev/null | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -1 | tr -d '[:space:]')
+DB_OK=$(su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d postgres -p 5432 -tA -f /tmp/check_db.sql" 2>/dev/null | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -1 | tr -d '[:space:]')
 [ "$USER_OK" = "1" ] || fail "book_app 用户创建失败"
 [ "$DB_OK" = "1" ] || fail "digital_book 数据库创建失败"
 
@@ -61,7 +61,7 @@ su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; 
 log "4. 导入演示数据（book 表为空时才导入）"
 printf "SELECT count(*) FROM digital_book.book;\n" >/tmp/check_book.sql
 chown omm:dbgrp /tmp/check_book.sql
-BOOK_COUNT=$(su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d digital_book -p 5432 -tA -f /tmp/check_book.sql" 2>/dev/null | tail -1 | tr -d '[:space:]')
+BOOK_COUNT=$(su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d digital_book -p 5432 -tA -f /tmp/check_book.sql" 2>/dev/null | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -1 | tr -d '[:space:]')
 if [ "${BOOK_COUNT:-0}" = "0" ]; then
   su - omm -c "export GAUSSHOME='$GAUSSHOME'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d digital_book -p 5432 -v ON_ERROR_STOP=1 -f '$SQL_DIR/book-gauss-data.sql'"
 else

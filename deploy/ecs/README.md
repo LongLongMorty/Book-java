@@ -72,6 +72,13 @@ scp book-web.tar.gz root@<ECS_IP>:/opt/
 {"BASE_URL": ""}
 ```
 
+如果本地 `book-java/uploads/` 里有演示封面，首次部署时一并上传，否则详情页会 404：
+
+```bash
+scp -r book-java/uploads/static root@<ECS_IP>:/opt/book-app/uploads/
+ssh root@<ECS_IP> 'chown -R bookapp:bookapp /opt/book-app/uploads'
+```
+
 ### 4. 部署后端与 Nginx
 
 ```bash

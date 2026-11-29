@@ -1,0 +1,410 @@
+# ECS + openGauss 部署计划
+
+> 目标：在华为云 ECS（Huawei Cloud EulerOS 3.0，2 vCPU / 4 GiB / 40 GiB，4 Mbit/s）上原生安装 openGauss 7.0.0 LTS，部署图书管理系统；MySQL 继续保留在本地，不删除现有 MySQL 配置。
+
+## 1. 结论
+
+可行，推荐“ECS 原生 openGauss 7.0.0 极简版 + 同机 Nginx + Spring Boot”的单机方案。
+
+- Huawei Cloud EulerOS 3.0 与 openEuler 24.03 LTS SP1 兼容。
+- openGauss 7.0.0 LTS 官方提供 openEuler 24.03 x86_64 极简版安装包，不需要 Docker。
+- 2C4G 是 openGauss 的最低配置线，能跑，但必须限制数据库和 JVM 内存，并准备 2 GiB swap 兜底。
+- 本地已用 openGauss 7.0.0 容器完成冒烟：登录、分页、检索、借阅/归还、详情级联删除、仪表盘、Spring Session 全部通过；同一套 SQL 可直接复用到 ECS。
+
+## 2. 关键调研结果
+
+| 项目 | 结论 |
+| --- | --- |
+| ECS 系统 | Huawei Cloud EulerOS 3.0，兼容 openEuler 24.03 LTS SP1 |
+| openGauss 版本 | 7.0.0 LTS，支持 openEuler 24.03 LTS |
+| 安装包 | `openGauss-Server-7.0.0-openEuler24.03-x86_64.tar.bz2`，约 94.9 MB |
+| 下载地址 | `https://opengauss.obs.cn-south-1.myhuaweicloud.com/7.0.0/openEuler24.03/x86/openGauss-Server-7.0.0-openEuler24.03-x86_64.tar.bz2` |
+| 安装方式 | 极简版 `simpleInstall/install.sh -w '<密码>' -p 5432`，单机、无 OM/cgroup |
+| 数据目录 | `$GAUSSHOME/data/single_node` |
+| JDBC | 已用 PostgreSQL JDBC 42.2.16 连 openGauss 7.0 验证通过；若 ECS 认证失败，备选 `password_encryption_type=0` 或华为 DWS 驱动 |
+| 应用备份 | Gauss 下应用内 `mysqldump` 备份不可用，改用 `gs_dump`，代码已给出明确提示 |
+
+## 3. 方案对比
+
+### 方案 A：原生 openGauss 7.0.0 极简版（推荐）
+
+- 优点：少一层 Docker；2C4G 内存开销最小；直接 systemd/`gs_ctl` 管理；备份用 `gs_dump` 最顺。
+- 缺点：依赖 HCE 3.0 与 openEuler 24.03 的库兼容性；首次安装要调内核参数和认证配置。
+- 适用：当前这台 2C4G ECS。
+
+### 方案 B：ECS 上 Docker 运行 `opengauss/opengauss-server:latest`
+
+- 优点：镜像自带运行库，和本地已验证环境一致；装坏了删容器重来，恢复快。
+- 缺点：多一层 Docker；`--privileged`；2C4G 下内存更紧；数据卷和端口要额外管理。
+- 适用：方案 A 出现库依赖/启动问题时作为兜底。
+
+### 方案 C：华为云 GaussDB 托管实例
+
+- 优点：免运维、备份/监控完善。
+- 缺点：成本明显高于 2C4G ECS，不适合本次课程演示预算。
+- 结论：不推荐，除非老师明确要求“云数据库服务”。
+
+## 4. 部署拓扑
+
+```text
+Internet
+  │  80/443
+  ▼
+ECS 安全组
+  │
+  ▼
+Nginx :80
+  ├─ /                 -> /opt/book-web（Vue dist，history fallback）
+  └─ /book /borrow /detail /dashboard /system /static
+                         -> 127.0.0.1:8088（Spring Boot）
+                               └─ 127.0.0.1:5432（openGauss，仅本机）
+```
+
+- 8088、5432 不对公网开放。
+- 前端 `api.config.json` 的 `BASE_URL` 设为 `""`，走同源请求，避免 CORS 和 mixed content。
+- 上传文件默认在 `/opt/book-app/uploads`，由后端 `/static/**` 提供，Nginx 可反代或直接 alias。
+
+## 5. 2C4G 资源预算与调参
+
+### 5.1 内存预算
+
+| 组件 | 预算 |
+| --- | --- |
+| openGauss `max_process_memory` | 2 GB |
+| openGauss `shared_buffers` | 512 MB（紧张时降到 256 MB） |
+| Java 后端 | `-Xms256m -Xmx640m` |
+| OS + Nginx + SSH | 约 400–600 MB |
+| swap | 2 GB，`vm.swappiness=10` |
+
+总内存约 3.1–3.3 GB，留约 0.7–0.9 GB 余量；swap 只做兜底，不用于压测。
+
+### 5.2 openGauss 关键参数
+
+```conf
+listen_addresses = '127.0.0.1'
+port = 5432
+max_connections = 50
+shared_buffers = 512MB
+max_process_memory = 2GB
+work_mem = 4MB
+maintenance_work_mem = 128MB
+wal_buffers = 16MB
+effective_cache_size = 1GB
+password_encryption_type = 1
+```
+
+用 `gs_guc set -D $GAUSSHOME/data/single_node -c "参数=值"` 修改，最后 `gs_ctl restart`。若启动报内存不足，依次降 `shared_buffers` 到 256MB、`max_process_memory` 到 1536MB、JVM 到 512m。
+
+### 5.3 磁盘
+
+- 系统与软件约 10–12 GB。
+- openGauss 数据、WAL、日志先按 5 GB 预留。
+- war、前端 dist、上传文件、备份按 10 GB 预留。
+- 40 GB 系统盘够用；日志和备份设置保留天数，避免撑满。
+
+## 6. 实施步骤
+
+### 6.1 ECS 预检
+
+```bash
+cat /etc/os-release
+free -h
+df -h /
+ss -lntp
+java -version
+nginx -v
+```
+
+确认：系统为 HCE 3.0、内存 4 GiB、根分区 ≥ 35 GiB、80/8088/5432 未被占用。
+
+### 6.2 系统准备（root）
+
+```bash
+# 安装用户和目录
+groupadd dbgrp
+useradd -g dbgrp -m -s /bin/bash omm
+mkdir -p /opt/software/openGauss
+chown -R omm:dbgrp /opt/software/openGauss
+
+# 内核参数
+cat >>/etc/sysctl.conf <<'EOF'
+kernel.sem = 250 85000 250 330
+kernel.shmmax = 4294967296
+kernel.shmall = 1048576
+vm.swappiness = 10
+fs.file-max = 6815744
+EOF
+sysctl -p
+
+# RemoveIPC
+sed -i 's/^#\?RemoveIPC=.*/RemoveIPC=no/' /etc/systemd/logind.conf
+systemctl daemon-reload
+systemctl restart systemd-logind
+
+# SELinux / firewalld（安全组负责公网边界）
+setenforce 0 || true
+sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
+systemctl stop firewalld 2>/dev/null || true
+systemctl disable firewalld 2>/dev/null || true
+
+# 文件句柄
+cat >>/etc/security/limits.conf <<'EOF'
+omm soft nofile 65536
+omm hard nofile 65536
+omm soft nproc 65536
+omm hard nproc 65536
+EOF
+
+# 2 GiB swap 兜底
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >>/etc/fstab
+```
+
+### 6.3 安装 openGauss 7.0.0 极简版
+
+```bash
+su - omm
+cd /opt/software/openGauss
+wget https://opengauss.obs.cn-south-1.myhuaweicloud.com/7.0.0/openEuler24.03/x86/openGauss-Server-7.0.0-openEuler24.03-x86_64.tar.bz2
+tar -jxvf openGauss-Server-7.0.0-openEuler24.03-x86_64.tar.bz2
+cd simpleInstall
+sh install.sh -w '<DB_PASSWORD>' -p 5432
+source ~/.bashrc
+```
+
+验证：
+
+```bash
+gs_ctl query -D $GAUSSHOME/data/single_node
+gsql -d postgres -p 5432 -c 'select version();'
+```
+
+### 6.4 调参与认证
+
+```bash
+gs_guc set -D $GAUSSHOME/data/single_node -c "listen_addresses='127.0.0.1'"
+gs_guc set -D $GAUSSHOME/data/single_node -c "max_connections=50"
+gs_guc set -D $GAUSSHOME/data/single_node -c "shared_buffers=512MB"
+gs_guc set -D $GAUSSHOME/data/single_node -c "max_process_memory=2GB"
+gs_guc set -D $GAUSSHOME/data/single_node -c "work_mem=4MB"
+gs_guc set -D $GAUSSHOME/data/single_node -c "maintenance_work_mem=128MB"
+gs_guc set -D $GAUSSHOME/data/single_node -c "wal_buffers=16MB"
+gs_guc set -D $GAUSSHOME/data/single_node -c "effective_cache_size=1GB"
+gs_ctl restart -D $GAUSSHOME/data/single_node -Z single_node
+```
+
+`pg_hba.conf` 至少保留本机 TCP 密码认证：
+
+```conf
+host all all 127.0.0.1/32 sha256
+```
+
+若 PostgreSQL JDBC 连接报认证错误，再评估 `password_encryption_type=0`（md5，仅本机）或改用华为 DWS 驱动；不要为了省事把 `pg_hba.conf` 改成公网 trust。
+
+### 6.5 建库、建用户、导入数据
+
+```bash
+su - omm
+gsql -d postgres -p 5432 -c "CREATE USER book_app WITH PASSWORD '<APP_PASSWORD>';"
+gsql -d postgres -p 5432 -c "CREATE DATABASE digital_book WITH ENCODING='UTF8' DBCOMPATIBILITY='PG' OWNER book_app;"
+
+cd /opt/book-app/sql
+gsql -d digital_book -p 5432 <<'SQL'
+SET ROLE book_app;
+\i book-gauss-init.sql
+\i book-gauss-data.sql
+SQL
+```
+
+验证：
+
+```bash
+gsql -d digital_book -p 5432 -c "select 'book',count(*) from book union all select 'borrow',count(*) from borrow_info union all select 'user',count(*) from u_user union all select 'log',count(*) from user_log;"
+```
+
+预期：`book=24`、`borrow_info=16`、`u_user=8`、`user_log=34`。
+
+### 6.6 本地构建并上传
+
+在 Windows 本地构建（避免占用 ECS 2C4G 内存）：
+
+```powershell
+cd E:\Downloads\图书管理系统\图书管理系统\book-java
+mvn clean package -DskipTests
+
+cd ..\book-vue
+npm run build
+```
+
+上传：
+
+- `book-java/target/digital-book-service.war` → `/opt/book-app/`
+- `book-vue/dist/*` → `/opt/book-web/`
+- `book-java/book-gauss-init.sql`、`book-java/book-gauss-data.sql` → `/opt/book-app/sql/`
+- `book-vue/dist/api.config.json` 改为 `{"BASE_URL": ""}`
+
+### 6.7 安装 JDK/Nginx，配置 systemd
+
+```bash
+dnf install -y java-11-openjdk-headless nginx tar bzip2
+useradd -r -d /opt/book-app -s /sbin/nologin bookapp || true
+mkdir -p /opt/book-app/uploads /opt/book-web /opt/book-app/backup
+chown -R bookapp:bookapp /opt/book-app
+chown -R nginx:nginx /opt/book-web   # 以实际 nginx 用户为准
+
+cat >/etc/book-app.env <<'EOF'
+SPRING_PROFILES_ACTIVE=gauss
+BOOK_DB_URL=jdbc:postgresql://127.0.0.1:5432/digital_book?currentSchema=digital_book
+BOOK_DB_USERNAME=book_app
+BOOK_DB_PASSWORD=<APP_PASSWORD>
+BOOK_UPLOAD_DIR=/opt/book-app/uploads
+BOOK_BACKUP_DIR=/opt/book-app/backup
+EOF
+chmod 600 /etc/book-app.env
+```
+
+`/etc/systemd/system/book-backend.service`：
+
+```ini
+[Unit]
+Description=Digital Book Backend (openGauss)
+After=network.target
+
+[Service]
+Type=simple
+User=bookapp
+Group=bookapp
+WorkingDirectory=/opt/book-app
+EnvironmentFile=/etc/book-app.env
+ExecStart=/usr/bin/java -Xms256m -Xmx640m -jar /opt/book-app/digital-book-service.war --server.port=8088
+SuccessExitStatus=143
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload
+systemctl enable --now book-backend
+systemctl status book-backend --no-pager
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8088/book/user/login/check
+```
+
+### 6.8 Nginx 配置
+
+`/etc/nginx/conf.d/book.conf`：
+
+```nginx
+server {
+    listen 80;
+    server_name _;
+
+    root /opt/book-web;
+    index index.html;
+    client_max_body_size 20m;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript application/xml image/svg+xml;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location ~ ^/(book|borrow|detail|dashboard|system)/ {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /static/ {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+```bash
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+```
+
+### 6.9 安全组
+
+| 端口 | 来源 | 用途 |
+| --- | --- | --- |
+| 22 | 你的公网 IP | SSH |
+| 80 | 0.0.0.0/0 | HTTP 演示 |
+| 443 | 0.0.0.0/0 | 有域名/证书时 |
+| 8088 | 不开放 | 仅本机 |
+| 5432 | 不开放 | 仅本机 |
+
+## 7. 验收清单
+
+- [ ] `curl http://<公网IP>/` 返回前端页面。
+- [ ] `admin / 123456` 登录成功。
+- [ ] 书籍列表第 1、2 页正常，总数 24。
+- [ ] 按书名/作者检索正常。
+- [ ] 借阅列表总数 16。
+- [ ] 借书后库存减 1，归还后库存加 1（数据库触发器）。
+- [ ] 新增书 → 新增详情 → 删除书，详情级联删除。
+- [ ] 仪表盘 KPI：书 24、库存 62、借阅 16、用户 8；趋势 14 天、Top 8。
+- [ ] 登录后刷新页面仍保持会话（Spring Session 落库）。
+- [ ] 上传封面后 `/static/...` 可访问。
+- [ ] 重启 ECS 后 `book-backend`、`nginx`、openGauss 都能自动/手动恢复。
+
+## 8. 备份与回滚
+
+### 8.1 数据库备份
+
+```bash
+mkdir -p /opt/book-backup
+su - omm -c "gs_dump -d digital_book -p 5432 -F c -f /opt/book-backup/digital_book_$(date +%F).dump"
+```
+
+建议 cron 每天凌晨执行，保留 7 天。应用内“系统备份”在 Gauss profile 下会提示改用数据库自带工具，不要点。
+
+### 8.2 回滚
+
+- MySQL 8088 与本地数据保持不动；ECS 出问题不影响本地演示。
+- 若原生 openGauss 启动失败且短时间修不好，改用 Docker 兜底：
+
+```bash
+docker run -d --name book-gauss \
+  --privileged=true --shm-size=2g \
+  -e GS_PASSWORD='<DB_PASSWORD>' \
+  -p 127.0.0.1:5433:5432 \
+  -v /opt/book-gauss-data:/var/lib/opengauss/data \
+  opengauss/opengauss-server:latest
+```
+
+后端改用 `BOOK_DB_URL=jdbc:postgresql://127.0.0.1:5433/digital_book?currentSchema=digital_book`。
+
+## 9. 风险与对策
+
+| 风险 | 对策 |
+| --- | --- |
+| 4 GiB 内存不足 / OOM | 按第 5 节调参；2 GiB swap；JVM 640m；监控 `free -h`、`dmesg -T | grep -i oom` |
+| HCE 3.0 与 openGauss 包库不兼容 | 先按方案 A；失败立刻切方案 B Docker |
+| JDBC 认证失败 | 保留 pgjdbc 42.2.16；必要时 `password_encryption_type=0` 或华为 DWS 驱动 |
+| 4 Mbit/s 首屏慢 | Nginx gzip、静态缓存；压缩图片；必要时升级带宽 |
+| 40 GB 磁盘被日志/备份撑满 | 日志轮转；备份保留 7 天；`df -h` 巡检 |
+| 数据库被公网扫描 | 5432 只监听 127.0.0.1；安全组不开放；pg_hba 不做公网 trust |
+| 应用备份误操作 | Gauss 下应用内备份已拦截；统一走 `gs_dump` |
+
+## 10. 待确认
+
+1. 采用方案 A（原生极简版，推荐）还是方案 B（Docker 兜底）？
+2. ECS 公网 IP 和 SSH 方式；如果方便，我直接按本计划执行；不方便则按本文档逐条执行。
+3. 是否有域名/HTTPS 需求；没有则先用 `http://<公网IP>/` 演示。
+4. ECS 是否已预装 JDK 11 和 Nginx；预检命令会给出结果。
+
+> 安全约定：数据库密码、应用账号密码只放 `/etc/book-app.env`（600）和部署时输入，不写进仓库、不贴在聊天记录里。

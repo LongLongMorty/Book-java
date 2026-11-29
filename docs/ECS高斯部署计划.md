@@ -242,9 +242,11 @@ npm run build
 上传：
 
 - `book-java/target/digital-book-service.war` → `/opt/book-app/`
-- `book-vue/dist/*` → `/opt/book-web/`
+- `book-vue/dist/*` → `/opt/book-web/`（排除 `*.map`）
 - `book-java/book-gauss-init.sql`、`book-java/book-gauss-data.sql` → `/opt/book-app/sql/`
 - `book-vue/dist/api.config.json` 改为 `{"BASE_URL": ""}`
+
+> 前端 `dist` 当前约 17.7 MB，其中 13.3 MB 是 `.map` 调试文件，必须排除；实际上传约 4.4 MB。4 Mbit/s 下首屏理想约 9 秒，Nginx gzip 后会更短。
 
 ### 6.7 安装 JDK/Nginx，配置 systemd
 

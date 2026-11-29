@@ -544,3 +544,170 @@ remotehost=127.0.0.1 remoteport=15433 remoteheartbeatport=15434 remoteservice=15
 - 原 `/etc/book-app.env` 已备份为 `/etc/book-app.env.bak`；
 - 备库上的 `gauss-tunnel.service` 仍保留，指向原主库的 SSH 隧道；
 - 旧主恢复为备库需要重新做 basebackup/反向隧道，本次未做。
+
+> 以上是 2026-11-29 19:00 左右的历史状态。2026-11-29 20:30 已完成网站内演练并恢复到初始主备：`.197` 为主库、`.237` 为备库，复制 100%。当前操作见第 13 节。
+
+## 13. 网站内高可用演练（2026-11-29）
+
+### 13.1 页面入口
+
+管理员登录后进入：
+
+```text
+系统管理 → 高可用演练
+```
+
+页面 URL：`http://<ECS_PUBLIC_IP>/#/sys/ha`
+
+页面显示：
+
+- `192.168.0.237`：应用服务器 + 备库；
+- `192.168.0.197`：主库；
+- 流复制进度、角色、`db_state`、SSH 可达性；
+- 切换步骤时间线和实时命令日志。
+
+点击「模拟主库故障」并输入 `FAILOVER` 后，服务器真实执行：
+
+```text
+SSH 到 192.168.0.197
+  → gs_ctl stop -D /opt/software/openGauss/data/single_node -m fast
+
+192.168.0.237
+  → gs_ctl failover -D /opt/software/openGauss/data/single_node
+  → 等待 local_role = Primary
+  → book_app 在事务内 INSERT + ROLLBACK
+```
+
+### 13.2 关键实现
+
+#### 多主机 JDBC
+
+`/etc/book-app.env`：
+
+```text
+BOOK_DB_URL=jdbc:postgresql://192.168.0.197:5432,192.168.0.237:5432/digital_book?currentSchema=digital_book&targetServerType=master&connectTimeout=3
+```
+
+`targetServerType=master` 让驱动跳过备库；主库故障后自动尝试第二台。实测：
+
+```text
+jdbc:postgresql://192.168.0.237:5432,192.168.0.197:5432/...&targetServerType=master
+→ CONNECTED in 246ms recovery=false
+```
+
+#### 驱动冲突
+
+WAR 里不要同时放官方 `postgresql-42.2.16.jar` 和 `huaweicloud-dws-jdbc-8.1.3.100.jar`。两者都提供 `org.postgresql.Driver`，加载顺序不稳定时官方驱动会报：
+
+```text
+Invalid or unsupported by client SCRAM mechanisms
+```
+
+`book-java/pom.xml` 已移除官方 `org.postgresql:postgresql`，只保留华为 DWS 驱动；WAR 中只有：
+
+```text
+WEB-INF/lib/huaweicloud-dws-jdbc-8.1.3.100.jar
+```
+
+#### Session
+
+`application-gauss.yml` 设置：
+
+```yaml
+spring:
+  session:
+    store-type: none
+```
+
+单实例使用 Tomcat 内存 Session，避免切换瞬间每个请求去查 `spring_session` 表。后端不重启时管理员会话保持；后端一旦重启需要重新登录。
+
+#### 服务器侧脚本与 sudo
+
+- 脚本：`deploy/ecs/ha-demo.sh` → `/opt/book-app/bin/ha-demo.sh`（root:root 700）；
+- 只允许 `bookapp` 通过 sudo 执行三条固定命令：
+  - `status`
+  - `preflight`
+  - `failover`
+- 日志：`/opt/book-app/ha-demo/failover.log`；
+- 安装脚本：`deploy/ecs/04-install-ha-demo.sh`。
+
+### 13.3 部署步骤
+
+```bash
+# 在 .237 上，root
+scp deploy/ecs/ha-demo.sh root@192.168.0.237:/root/ha-demo.sh
+scp deploy/ecs/04-install-ha-demo.sh root@192.168.0.237:/root/04-install-ha-demo.sh
+ssh root@192.168.0.237 'bash /root/04-install-ha-demo.sh /root/ha-demo.sh'
+```
+
+前端构建：
+
+```bash
+cd book-vue
+NODE_OPTIONS=--openssl-legacy-provider npm run build
+# 确认 dist/api.config.json 为 {"BASE_URL": ""}
+tar -czf book-web.tar.gz --exclude='*.map' -C dist .
+```
+
+后端构建（本机 Maven 使用 JDK 11）：
+
+```bash
+cd book-java
+JAVA_HOME=/path/to/jdk-11 mvn -DskipTests package
+```
+
+### 13.4 实际演练结果
+
+切换前：
+
+```text
+.237: local_role=Standby, db_state=Normal
+.197: local_role=Primary, peer_role=Standby, state=Streaming, sync_percent=100%
+```
+
+点击页面按钮后日志：
+
+```text
+STEP 1/4: stop primary database on 192.168.0.197
+  gs_ctl stopped ... server stopped
+STEP 2/4: promote local standby with gs_ctl failover
+  failover completed
+local database is Primary / Normal
+STEP 3/4: read/write probe as book_app (transaction rollback)
+  INSERT 0 1
+  ROLLBACK
+READ_WRITE_OK
+RESULT=SUCCESS
+```
+
+切换后：
+
+```text
+.237: local_role=Primary, db_state=Normal
+.197: 停止（SSH 仍可达）
+```
+
+页面显示 `已完成切换`；公网首页 200、admin 登录 200、仪表盘 `bookTotal=26`；`book-backend` PID 未变。
+
+实测从点击到 `RESULT=SUCCESS` 约 5.4 秒。
+
+### 13.5 恢复到初始主备（手工）
+
+本次没有做页面上的“一键重置”。演练后如需再次演示，按以下顺序恢复，避免双主：
+
+1. 在 `.237` 当前主库做 `gs_dump` 安全备份；
+2. 停止 `.237` 的 gaussdb；
+3. 启动 `.197` 的 gaussdb（它保留切换前的数据）；
+4. 在 `.237` 清空数据目录，从 `.197` 做 `gs_basebackup`；
+5. 配置 `.237` 的 `listen_addresses` 和 `replconninfo1`，以 `-M standby` 启动；
+6. 确认 `.197` Primary、`.237` Standby、`sync_percent=100%`；
+7. 页面状态恢复为 `mode=normal`，按钮重新可用。
+
+> 不要在两台 gaussdb 都运行时直接启动另一台为主库；先停当前主库，再启动旧主库。
+
+### 13.6 限制
+
+- 这是数据库主备演练，不是整台 ECS 宕机演练；
+- 没有 CM/DCF、Keepalived、VIP、ELB，不是自动切换；
+- 页面接口具备“停止数据库”能力，仅管理员可用，仅用于课程演示；
+- 当前 session 在内存中，后端重启会退出登录。

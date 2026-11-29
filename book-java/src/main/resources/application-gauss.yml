@@ -5,11 +5,20 @@ spring:
   #   $env:BOOK_DB_URL="jdbc:postgresql://<host>:<port>/digital_book?currentSchema=digital_book"
   #   $env:BOOK_DB_USERNAME="<user>"
   #   $env:BOOK_DB_PASSWORD="<password>"
+  #
+  # 单实例课程部署使用 Tomcat 内存 Session，避免主备切换期间
+  # 每个请求都去查 spring_session 表，保证演练页在切换瞬间仍可轮询。
+  session:
+    store-type: none
   datasource:
     driver-class-name: org.postgresql.Driver
     url: ${BOOK_DB_URL:jdbc:postgresql://localhost:5433/digital_book?currentSchema=digital_book}
     username: ${BOOK_DB_USERNAME:gaussdb}
     password: ${BOOK_DB_PASSWORD:}
+    hikari:
+      # 主备切换瞬间不要长时间等待失效连接，尽快重建到新主库
+      connection-timeout: 5000
+      validation-timeout: 2000
 
 mybatis-plus:
   db-type: POSTGRE_SQL

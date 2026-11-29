@@ -40,6 +40,7 @@
 ## 部署与数据库迁移
 
 - ECS 主备部署、Keepalived VIP 自动切换：[docs/部署计划.md](docs/部署计划.md)
+- openGauss 两节点主备与网站内 failover 演练：[docs/ECS高斯部署计划.md](docs/ECS高斯部署计划.md)
 - MySQL 迁移到高斯数据库：[docs/高斯数据库改造计划.md](docs/高斯数据库改造计划.md)
 
 ## 数据备份与恢复
@@ -52,6 +53,16 @@
 - 恢复完成后需要重新登录
 
 默认备份目录为应用工作目录下的 `backup/`，可通过 `BOOK_BACKUP_DIR` 修改；备份文件不纳入 Git。
+
+## 高可用演练
+
+管理员登录后进入「系统管理 → 高可用演练」，可以点击按钮真实停止当前主库的
+gaussdb，并让备库执行 `gs_ctl failover` 升主。页面会显示主备角色、复制进度和
+实时命令日志；网站不换公网 IP，后端不重启。
+
+该功能仅用于课程演示，依赖 `deploy/ecs/ha-demo.sh`、最小 sudo 权限和多主机 JDBC
+配置，部署与恢复步骤见 [`docs/ECS高斯部署计划.md` 第 13 节](docs/ECS高斯部署计划.md)
+和 [`deploy/ecs/README.md`](deploy/ecs/README.md)。
 
 MySQL 开启 binlog 时，恢复包含触发器的备份需要 SUPER 权限，普通业务账号（如 `book_app`）没有该权限。可在本地 `application-local.yml` 中配置仅用于恢复的账号：
 

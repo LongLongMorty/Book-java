@@ -69,13 +69,6 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!--PostgreSQL 协议驱动，兼容 openGauss / GaussDB-->
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -143,6 +136,18 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-war-plugin</artifactId>
+                <configuration>
+                    <!--
+                      openGauss 使用华为 DWS 驱动（同样提供 org.postgresql.Driver，
+                      但支持 openGauss 的 sha256 认证）。pom 不再引入官方 pgjdbc，
+                      避免两个同名 Driver 的加载顺序导致登录失败。
+                    -->
+                    <packagingExcludes>WEB-INF/lib/postgresql-*.jar</packagingExcludes>
+                </configuration>
             </plugin>
         </plugins>
     </build>

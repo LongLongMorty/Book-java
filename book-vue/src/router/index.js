@@ -92,6 +92,12 @@ const routes = [
         hidden: true,
         component: (resolve) => require(['@/views/Backup'], resolve),
         name: '数据备份'
+      },
+      {
+        path: "ha",
+        hidden: true,
+        component: (resolve) => require(['@/views/HaDemo'], resolve),
+        name: '高可用演练'
       }
     ]
   },

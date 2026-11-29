@@ -39,3 +39,8 @@ book:
     # 可选：仅用于恢复的账号。MySQL 开启 binlog 时，恢复触发器需要 SUPER 权限。
     restore-username: ${BOOK_BACKUP_RESTORE_USER:}
     restore-password: ${BOOK_BACKUP_RESTORE_PASSWORD:}
+  # 网站内 openGauss 主备切换演练（仅课程演示环境使用）
+  ha-demo:
+    enabled: ${BOOK_HA_DEMO_ENABLED:true}
+    script: ${BOOK_HA_DEMO_SCRIPT:/opt/book-app/bin/ha-demo.sh}
+    log-file: ${BOOK_HA_DEMO_LOG:/opt/book-app/ha-demo/failover.log}

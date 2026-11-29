@@ -63,7 +63,7 @@ User=bookapp
 Group=bookapp
 WorkingDirectory=/opt/book-app
 EnvironmentFile=/etc/book-app.env
-ExecStart=/usr/bin/java -Xms256m -Xmx640m -jar /opt/book-app/digital-book-service.war --server.port=8088
+ExecStart=/usr/bin/java -Xms256m -Xmx640m -jar /opt/book-app/digital-book-service.war --server.address=127.0.0.1 --server.port=8088
 SuccessExitStatus=143
 Restart=always
 RestartSec=5

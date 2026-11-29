@@ -38,7 +38,8 @@ else
   PM=yum
 fi
 $PM install -y tar bzip2 curl ca-certificates || fail "基础依赖安装失败"
-# 这些是可选依赖；失败不阻断，后面安装/启动报错再补
+# openblas 是 gaussdb 的必需动态库；HCE 3.0 的包名就是 openblas
+$PM install -y openblas || fail "openblas 安装失败（gaussdb 依赖 libopenblas.so.0）"
 $PM install -y libaio numactl python3 || echo "WARN: libaio/numactl/python3 有包未安装，继续"
 
 log "2. 创建 omm 用户和安装目录"
@@ -117,14 +118,28 @@ else
   [ -n "$GAUSS_PWD" ] || fail "密码不能为空"
   QUOTED=$(printf '%q' "$GAUSS_PWD")
 
+  set +e
   su - omm -c "export GAUSSHOME='$INSTALL_ROOT'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; cd '$INSTALL_ROOT/simpleInstall' && sh install.sh -w ${QUOTED} -p 5432"
+  INSTALL_RC=$?
+  set -e
+  echo "install.sh exit=$INSTALL_RC"
+  if [ "$INSTALL_RC" -ne 0 ]; then
+    echo "WARN: install.sh 返回 $INSTALL_RC；7.0.0 极简版可能在最后导入示例 SQL 时段错误，继续检查数据库状态"
+  fi
   unset GAUSS_PWD QUOTED
 fi
 
 log "8. 验证"
-su - omm -c "export GAUSSHOME='$INSTALL_ROOT'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gs_ctl query -D \$GAUSSHOME/data/single_node"
-su - omm -c "export GAUSSHOME='$INSTALL_ROOT'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d postgres -p 5432 -c 'select version();'"
+# 安装脚本会往 .bashrc 写一个超过 hard limit 的 ulimit，改成 65535 避免噪声
+sed -i 's/^ulimit -n .*/ulimit -n 65535/' /home/omm/.bashrc 2>/dev/null || true
+
+QUERY_OUT=$(su - omm -c "export GAUSSHOME='$INSTALL_ROOT'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gs_ctl query -D \$GAUSSHOME/data/single_node" 2>&1 || true)
+echo "$QUERY_OUT"
+if ! echo "$QUERY_OUT" | grep -qE 'db_state[[:space:]]*:[[:space:]]*Normal'; then
+  fail "openGauss 未正常启动，请把上面的 gs_ctl query 输出贴回来"
+fi
+
+su - omm -c "export GAUSSHOME='$INSTALL_ROOT'; export PATH=\$GAUSSHOME/bin:\$PATH; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; gsql -d postgres -p 5432 -l" 2>&1 | head -20
 
 log "完成"
 echo "openGauss 已安装。下一步：运行 02-init-db.sh 建库、建应用账号并导入演示数据。"
-echo "如果 gs_ctl query 不是 Normal，请把上面完整输出贴回来。"

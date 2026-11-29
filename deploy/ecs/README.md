@@ -88,6 +88,32 @@ curl -s http://127.0.0.1/book/user/login/check
 
 浏览器访问 `http://<ECS_IP>/`，账号 `admin / 123456`。
 
+## 备份与恢复
+
+应用内“立即备份”只支持 MySQL；Gauss 环境会明确提示改用数据库工具。Gauss 备份用服务器侧 `gs_dump`：
+
+```bash
+mkdir -p /opt/book-backup
+cp deploy/ecs/backup-gauss.sh /opt/book-backup/backup.sh
+chown omm:dbgrp /opt/book-backup/backup.sh
+chmod 755 /opt/book-backup/backup.sh
+su - omm -c /opt/book-backup/backup.sh
+```
+
+每天凌晨 2 点备份并保留 7 天：
+
+```cron
+0 2 * * * omm /opt/book-backup/backup.sh >>/opt/book-backup/backup.log 2>&1
+```
+
+恢复（先停后端，再用 `omm` 执行）：
+
+```bash
+systemctl stop book-backend
+su - omm -c 'export GAUSSHOME=/opt/software/openGauss; export LD_LIBRARY_PATH=$GAUSSHOME/lib:$LD_LIBRARY_PATH; export PATH=$GAUSSHOME/bin:$PATH; gs_restore -d digital_book -p 5432 -c /opt/book-backup/digital_book_YYYY-MM-DD_HHMMSS.dump'
+systemctl start book-backend
+```
+
 ## 安全加固
 
 - 安全组 22 只对管理员 IP `/32` 开放；不要再用 `0.0.0.0/0`。

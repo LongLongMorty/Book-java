@@ -754,4 +754,4 @@ git commit -m "feat: 增加网站内 openGauss 主备切换演练"
   - 说明：切换后新增的登录日志未保留；`book` 表数据仍为 26 条
 - [x] 阶段 6 文档/提交完成
   - 文档：`README.md`、`deploy/ecs/README.md`、`docs/ECS高斯部署计划.md` 第 13 节
-  - 提交：`feat: 增加网站内 openGauss 主备切换演练`
+  - 提交：`6ed9aa6 feat: 增加网站内 openGauss 主备切换演练`

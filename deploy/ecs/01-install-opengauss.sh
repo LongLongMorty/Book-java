@@ -9,6 +9,11 @@
 #
 set -Eeuo pipefail
 
+# 默认主库使用的 openEuler 24.03 包；备库如果是 openEuler 20.03，可传 OPENGAUSS_OS=openEuler20.03
+OPENGAUSS_OS="${OPENGAUSS_OS:-openEuler24.03}"
+# 2.9GiB 等低内存演示环境可传 ALLOW_LOW_MEM=1 跳过 3.5GiB 检查
+ALLOW_LOW_MEM="${ALLOW_LOW_MEM:-0}"
+
 log()  { echo -e "\n===== $* ====="; }
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -26,7 +31,11 @@ fi
 grep -qiE 'EulerOS|openEuler' /etc/os-release || fail "当前系统不是 EulerOS/openEuler，停止"
 
 mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-[ "$mem_mb" -ge 3500 ] || fail "内存不足 3.5GB（当前 ${mem_mb}MB），2C4G 是最低线"
+if [ "$ALLOW_LOW_MEM" != "1" ]; then
+  [ "$mem_mb" -ge 3500 ] || fail "内存不足 3.5GB（当前 ${mem_mb}MB），2C4G 是最低线"
+else
+  echo "WARN: ALLOW_LOW_MEM=1，当前 ${mem_mb}MB，继续安装但需要低内存调参"
+fi
 
 disk_gb=$(df -BG / | awk 'NR==2 {gsub("G","",$4); print $4}')
 [ "$disk_gb" -ge 15 ] || fail "根分区可用空间不足 15GB（当前 ${disk_gb}G）"
@@ -38,8 +47,23 @@ else
   PM=yum
 fi
 $PM install -y tar bzip2 curl ca-certificates || fail "基础依赖安装失败"
-# openblas 是 gaussdb 的必需动态库；HCE 3.0 的包名就是 openblas
-$PM install -y openblas || fail "openblas 安装失败（gaussdb 依赖 libopenblas.so.0）"
+# openblas 是 gaussdb 的必需动态库。
+# HCE 3.0/openEuler 24.03 的 base 仓库直接有 openblas；openEuler 20.03 的 x86_64 包在 everything 仓库。
+if [ "$OPENGAUSS_OS" = "openEuler20.03" ]; then
+  if ! $PM install -y openblas; then
+    cat >/etc/yum.repos.d/openEuler-everything.repo <<'EOF'
+[openEuler-everything]
+name=openEuler 20.03 everything
+baseurl=https://repo.openeuler.org/openEuler-20.03-LTS/everything/x86_64/
+enabled=1
+gpgcheck=0
+EOF
+    $PM makecache >/dev/null 2>&1 || true
+    $PM install -y openblas || fail "openblas 安装失败（gaussdb 依赖 libopenblas.so.0）"
+  fi
+else
+  $PM install -y openblas || fail "openblas 安装失败（gaussdb 依赖 libopenblas.so.0）"
+fi
 $PM install -y libaio numactl python3 || echo "WARN: libaio/numactl/python3 有包未安装，继续"
 
 log "2. 创建 omm 用户和安装目录"
@@ -93,8 +117,8 @@ fi
 
 log "6. 下载并解压 openGauss 7.0.0 极简版"
 cd /opt/software/openGauss
-TARBALL=openGauss-Server-7.0.0-openEuler24.03-x86_64.tar.bz2
-URL="https://opengauss.obs.cn-south-1.myhuaweicloud.com/7.0.0/openEuler24.03/x86/${TARBALL}"
+TARBALL="openGauss-Server-7.0.0-${OPENGAUSS_OS}-x86_64.tar.bz2"
+URL="https://opengauss.obs.cn-south-1.myhuaweicloud.com/7.0.0/${OPENGAUSS_OS}/x86/${TARBALL}"
 if [ ! -f "$TARBALL" ]; then
   curl -fL --retry 3 --connect-timeout 20 -o "$TARBALL" "$URL"
 fi

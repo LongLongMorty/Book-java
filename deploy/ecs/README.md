@@ -100,7 +100,7 @@ chmod 755 /opt/book-backup/backup.sh
 su - omm -c /opt/book-backup/backup.sh
 ```
 
-每天凌晨 2 点备份并保留 7 天：
+每天凌晨 **2:00** 自动备份，保留最近 **7 天**（脚本内 `find ... -mtime +7 -delete`）：
 
 ```cron
 0 2 * * * omm /opt/book-backup/backup.sh >>/opt/book-backup/backup.log 2>&1

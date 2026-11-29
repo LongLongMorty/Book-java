@@ -64,6 +64,35 @@ book:
 
 未配置时，系统会在恢复前检查并给出提示，避免数据库被恢复到一半。
 
+### Gauss/openGauss 环境备份
+
+应用内“立即备份”基于 `mysqldump`，只适用于 MySQL；Gauss 环境会提示改用数据库自带工具。
+
+Gauss 使用服务器侧 `gs_dump`，脚本见 `deploy/ecs/backup-gauss.sh`：
+
+```bash
+su - omm -c /opt/book-backup/backup.sh
+```
+
+- 备份目录：`/opt/book-backup`
+- 文件名：`digital_book_YYYY-MM-DD_HHMMSS.dump`
+- 自动备份：每天凌晨 **2:00**
+- 保留策略：最近 **7 天**，脚本内通过 `find ... -mtime +7 -delete` 清理
+
+cron：
+
+```cron
+0 2 * * * omm /opt/book-backup/backup.sh >>/opt/book-backup/backup.log 2>&1
+```
+
+恢复前先停后端，再用 `omm` 执行：
+
+```bash
+systemctl stop book-backend
+su - omm -c 'export GAUSSHOME=/opt/software/openGauss; export LD_LIBRARY_PATH=$GAUSSHOME/lib:$LD_LIBRARY_PATH; export PATH=$GAUSSHOME/bin:$PATH; gs_restore -d digital_book -p 5432 -c /opt/book-backup/digital_book_YYYY-MM-DD_HHMMSS.dump'
+systemctl start book-backend
+```
+
 ## 快速开始
 
 ### 1. 准备数据库（MySQL）

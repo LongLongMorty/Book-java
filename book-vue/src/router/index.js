@@ -13,6 +13,8 @@ const routes = [
     path: "/dashboard",
     component: (resolve) => require(['@/views/Dashboard'], resolve)
   },
+  // 兼容旧演示地址：#/ha → #/sys/ha
+  {path: "/ha", redirect: "/sys/ha"},
   {
     path: "/home", component: Home,
     redirect: '/welcome',

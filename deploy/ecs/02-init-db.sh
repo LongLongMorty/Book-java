@@ -21,16 +21,17 @@ APP_PWD_SQL=${APP_PWD//\'/\'\'}
 
 GAUSSHOME=/opt/software/openGauss
 export GAUSSHOME
-export LD_LIBRARY_PATH="$GAUSSHOME/lib:${LD_LIBRARY_PATH:-}"
 export PATH="$GAUSSHOME/bin:$PATH"
+# 注意：不要在这里导出 LD_LIBRARY_PATH。openGauss 自带的 libcurl 较旧，
+# 会导致系统 curl 报 undefined symbol: curl_easy_header；gsql 调用处再单独设置。
 
 BASE=https://raw.githubusercontent.com/LongLongMorty/Book-java/main
 SQL_DIR=/opt/book-app/sql
 mkdir -p "$SQL_DIR"
 
 log "1. 下载建表与演示数据 SQL"
-curl -fsSL "$BASE/book-java/book-gauss-init.sql" -o "$SQL_DIR/book-gauss-init.sql"
-curl -fsSL "$BASE/book-java/book-gauss-data.sql" -o "$SQL_DIR/book-gauss-data.sql"
+env -u LD_LIBRARY_PATH curl -fsSL "$BASE/book-java/book-gauss-init.sql" -o "$SQL_DIR/book-gauss-init.sql"
+env -u LD_LIBRARY_PATH curl -fsSL "$BASE/book-java/book-gauss-data.sql" -o "$SQL_DIR/book-gauss-data.sql"
 chown -R omm:dbgrp "$SQL_DIR" 2>/dev/null || true
 ls -l "$SQL_DIR"
 

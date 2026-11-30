@@ -720,6 +720,32 @@ ssh root@192.168.0.237 'chmod 700 /opt/book-app/bin/ha-demo-init.sh; /opt/book-a
 ### 13.6 限制
 
 - 这是数据库主备演练，不是整台 ECS 宕机演练；
-- 没有 CM/DCF、Keepalived、VIP、ELB，不是自动切换；
+- 没有 CM/DCF、Keepalived、VIP、ELB；另有一套**默认不启用**的 systemd timer
+  自动升主（见 13.7），但仍是课程演示级方案，不是生产级 HA；
 - 页面接口具备“停止数据库”能力，仅管理员可用，仅用于课程演示；
 - 当前 session 在内存中，后端重启会退出登录。
+
+### 13.7 自动升主 timer（可选，默认不启用）
+
+在 13.1～13.5 的手工演练之外，仓库增加了：
+
+- `deploy/ecs/auto-failover.sh`：每 5 秒检查 `.237` 本地角色和 `.197` 远端状态；
+- `deploy/ecs/auto-failover.service`：systemd oneshot；
+- `deploy/ecs/auto-failover.timer`：5 秒定时器；
+- `deploy/ecs/07-install-auto-failover.sh`：安装脚本。
+
+安全策略：
+
+- 安装脚本会停用已有 timer/service，创建 `auto-failover.disabled`，**不会 enable/start timer**；
+- 远端仍是健康 Primary 时绝不升主；
+- 远端 SSH 不通但 5432 仍开放时不升主（避免 SSH 故障导致双主）；
+- 连续 3 次检测到远端数据库停止/不可达，且本地最近一次健康检查为
+  `Normal + sync_percent=100%`，才执行 `gs_ctl failover`；
+- 主库消失后本地可能出现 `Standby + Need repair`，脚本允许该状态，但只在
+  最近 30 秒内有过 `Normal + sync 100% + peer Normal` 健康记录时才升主；
+- 与 `ha-demo.sh` 共用 `/var/lock/ha-demo.lock`；
+- 可通过 `/opt/book-app/ha-demo/auto-failover.disabled` 紧急停用。
+
+完整安装、演练、恢复步骤见
+[`docs/主备自动切换.md`](主备自动切换.md)。演练结束后必须停用 timer 并用
+`ha-demo-init.sh` 恢复 `.197` Primary / `.237` Standby，避免双主。

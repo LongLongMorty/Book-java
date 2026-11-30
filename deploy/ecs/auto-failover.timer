@@ -1,0 +1,12 @@
+[Unit]
+Description=Run openGauss auto failover check every 5 seconds
+Documentation=file:/opt/book-app/ha-demo/auto-failover.log
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=5
+AccuracySec=1s
+Unit=auto-failover.service
+
+[Install]
+WantedBy=timers.target

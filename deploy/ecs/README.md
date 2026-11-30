@@ -10,6 +10,10 @@
 | `02-init-db.sh` | 创建 `book_app`/`digital_book`、导入表结构和演示数据、授权 |
 | `03-install-app.sh` | 安装 JDK/Nginx、部署 war 和前端、配置 systemd 与 Nginx |
 | `04-install-ha-demo.sh` | 安装网站内 HA 演练脚本与最小 sudo 权限（仅课程演示） |
+| `07-install-auto-failover.sh` | 安装自动升主检查脚本 + systemd timer（默认不启用） |
+| `auto-failover.sh` | 自动升主检查逻辑（由 timer 调用） |
+| `auto-failover.service` | systemd oneshot 服务 |
+| `auto-failover.timer` | 每 5 秒触发一次检查的 timer |
 | `ha-demo-init.sh` | 演练后把 `.197` 恢复为 Primary、`.237` 恢复为 Standby |
 
 ## 标准流程
@@ -173,6 +177,47 @@ ssh root@192.168.0.237 'chmod 700 /opt/book-app/bin/ha-demo-init.sh; /opt/book-a
 6. 确认 `.197` Primary、`.237` Standby、`sync_percent=100%`。
 
 > 不要在 `.237` 仍是主库时直接启动 `.197` 的 gaussdb，否则会形成双主。
+
+## 后台自动升主 timer（可选，默认不启用）
+
+自动升主是课程演示方案，不是生产级 HA。安装前必须确认 `.237` 是 Standby、
+`db_state=Normal`、复制 `sync_percent=100%`，且 `.197` 是健康 Primary。
+
+在 `.237` 上以 root 安装：
+
+```bash
+scp deploy/ecs/auto-failover.sh root@192.168.0.237:/root/
+scp deploy/ecs/auto-failover.service root@192.168.0.237:/root/
+scp deploy/ecs/auto-failover.timer root@192.168.0.237:/root/
+scp deploy/ecs/07-install-auto-failover.sh root@192.168.0.237:/root/
+ssh root@192.168.0.237 'bash /root/07-install-auto-failover.sh /root'
+```
+
+安装脚本**不会启用 timer**。先看只读状态：
+
+```bash
+/opt/book-app/bin/auto-failover.sh status
+```
+
+维护窗口内确认主备正常后再启用：
+
+```bash
+systemctl enable --now auto-failover.timer
+tail -f /opt/book-app/ha-demo/auto-failover.log
+```
+
+演练结束后立即停用并恢复初始主备：
+
+```bash
+systemctl disable --now auto-failover.timer
+touch /opt/book-app/ha-demo/auto-failover.disabled
+# 再用 ha-demo-init.sh 恢复 .197 Primary / .237 Standby
+rm -f /opt/book-app/ha-demo/auto-failover.disabled
+```
+
+安全检查：与 `ha-demo.sh` 共用锁；远端 SSH 不通但 5432 仍开放时不升主；连续 3 次
+失败才切换；失败后有 60 秒冷却。完整说明见
+[`docs/主备自动切换.md`](../../docs/主备自动切换.md)。
 
 ## 备份与恢复
 

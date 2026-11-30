@@ -39,8 +39,9 @@
 
 ## 部署与数据库迁移
 
-- ECS 主备部署、Keepalived VIP 自动切换：[docs/部署计划.md](docs/部署计划.md)
-- openGauss 两节点主备与网站内 failover 演练：[docs/ECS高斯部署计划.md](docs/ECS高斯部署计划.md)
+- openGauss 两节点主备、网站内 failover 演练：[docs/ECS高斯部署计划.md](docs/ECS高斯部署计划.md)
+- 数据库主备自动切换 timer：[docs/主备自动切换.md](docs/主备自动切换.md)
+- MySQL 应用层部署/Keepalived 历史方案：[docs/部署计划.md](docs/部署计划.md)
 - MySQL 迁移到高斯数据库：[docs/高斯数据库改造计划.md](docs/高斯数据库改造计划.md)
 
 ## 数据备份与恢复
@@ -63,6 +64,11 @@ gaussdb，并让备库执行 `gs_ctl failover` 升主。页面会显示主备角
 该功能仅用于课程演示，依赖 `deploy/ecs/ha-demo.sh`、最小 sudo 权限和多主机 JDBC
 配置，部署与恢复步骤见 [`docs/ECS高斯部署计划.md` 第 13 节](docs/ECS高斯部署计划.md)
 和 [`deploy/ecs/README.md`](deploy/ecs/README.md)。
+
+另有一套**默认不启用**的自动升主 timer：`deploy/ecs/auto-failover.sh` +
+`auto-failover.timer`，由 `07-install-auto-failover.sh` 安装。它只在维护窗口内显式
+`systemctl enable --now auto-failover.timer` 后运行；手工演练页面保留作为备用。
+原理、限制和演练步骤见 [`docs/主备自动切换.md`](docs/主备自动切换.md)。
 
 MySQL 开启 binlog 时，恢复包含触发器的备份需要 SUPER 权限，普通业务账号（如 `book_app`）没有该权限。可在本地 `application-local.yml` 中配置仅用于恢复的账号：
 

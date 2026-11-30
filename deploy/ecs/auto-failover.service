@@ -1,0 +1,11 @@
+[Unit]
+Description=openGauss automatic failover check (course demo)
+Documentation=file:/opt/book-app/ha-demo/auto-failover.log
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/book-app/bin/auto-failover.sh check
+TimeoutStartSec=120
+Nice=10

@@ -41,6 +41,7 @@
 
 - ECS 主备部署、Keepalived VIP 自动切换：[docs/部署计划.md](docs/部署计划.md)
 - openGauss 两节点主备与网站内 failover 演练：[docs/ECS高斯部署计划.md](docs/ECS高斯部署计划.md)
+- 数据库多用户与应用层权限映射：[docs/数据库多用户与权限映射.md](docs/数据库多用户与权限映射.md)
 - MySQL 迁移到高斯数据库：[docs/高斯数据库改造计划.md](docs/高斯数据库改造计划.md)
 
 ## 数据备份与恢复

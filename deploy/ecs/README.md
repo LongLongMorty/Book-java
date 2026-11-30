@@ -10,6 +10,7 @@
 | `02-init-db.sh` | 创建 `book_app`/`digital_book`、导入表结构和演示数据、授权 |
 | `03-install-app.sh` | 安装 JDK/Nginx、部署 war 和前端、配置 systemd 与 Nginx |
 | `04-install-ha-demo.sh` | 安装网站内 HA 演练脚本与最小 sudo 权限（仅课程演示） |
+| `05-init-reader-db-user.sh` | 创建只读数据库账号 `book_reader`，只授予 SELECT（可选） |
 | `ha-demo-init.sh` | 演练后把 `.197` 恢复为 Primary、`.237` 恢复为 Standby |
 
 ## 标准流程
@@ -41,6 +42,20 @@ bash /root/02-init-db.sh
 ```text
 book=24  book_detail=24  u_user=8  borrow_info=16  user_log=34
 ```
+
+### 2.1 创建只读数据库账号（可选）
+
+在主库节点以 root 执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LongLongMorty/Book-java/main/deploy/ecs/05-init-reader-db-user.sh -o /root/05-init-reader-db-user.sh
+bash /root/05-init-reader-db-user.sh
+```
+
+会创建 `book_reader` 并只授予 `CONNECT`、`USAGE`、`SELECT`，密码保存在
+`/root/.gauss_reader_pwd`（600）。该账号用于数据库层多用户/只读权限演示，后端仍然使用
+`book_app` 连接。详细说明见
+[`docs/数据库多用户与权限映射.md`](../../docs/数据库多用户与权限映射.md)。
 
 ### 3. 本地构建并上传
 

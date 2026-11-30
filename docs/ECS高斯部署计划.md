@@ -739,8 +739,10 @@ ssh root@192.168.0.237 'chmod 700 /opt/book-app/bin/ha-demo-init.sh; /opt/book-a
 - 安装脚本只安装 unit，**不会 enable/start timer**；
 - 远端仍是健康 Primary 时绝不升主；
 - 远端 SSH 不通但 5432 仍开放时不升主（避免 SSH 故障导致双主）；
-- 连续 3 次检测到远端数据库停止/不可达，且本地 `sync_percent=100%`，才执行
-  `gs_ctl failover`；
+- 连续 3 次检测到远端数据库停止/不可达，且本地最近一次健康检查为
+  `Normal + sync_percent=100%`，才执行 `gs_ctl failover`；
+- 主库消失后本地可能出现 `Standby + Need repair`，脚本允许该状态，但只在
+  最近 120 秒内有过健康同步记录时才升主；
 - 与 `ha-demo.sh` 共用 `/var/lock/ha-demo.lock`；
 - 可通过 `/opt/book-app/ha-demo/auto-failover.disabled` 紧急停用。
 

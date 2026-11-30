@@ -9,7 +9,8 @@
 #
 # 安全策略：
 #   - 默认只检查，不主动升主；必须由 systemd timer 显式启用；
-#   - 本地必须是 Standby + Normal；
+#   - 本地必须是 Standby；正常情况下要求 Normal，主库消失后允许 Need repair
+#     （但必须最近一次健康检查时 sync=100%）；
 #   - 远端仍是健康 Primary 时绝不升主；
 #   - 远端 SSH 不可达但 5432 仍开放时，认为主库可能还活着，不升主；
 #   - 连续失败达到阈值后才执行 gs_ctl failover；
@@ -31,6 +32,7 @@ LOG_FILE="$HA_DIR/auto-failover.log"
 FAIL_FILE="$HA_DIR/auto-failover.failcount"
 REASON_FILE="$HA_DIR/auto-failover.lastreason"
 ATTEMPT_FILE="$HA_DIR/auto-failover.lastattempt"
+LAST_GOOD_FILE="$HA_DIR/auto-failover.lastgood"
 RUNNING_FILE="$HA_DIR/running"
 DISABLE_FILE="$HA_DIR/auto-failover.disabled"
 LOCK_FILE=/var/lock/ha-demo.lock
@@ -38,6 +40,7 @@ LOCK_FILE=/var/lock/ha-demo.lock
 MAX_FAILURES="${MAX_FAILURES:-3}"
 REMOTE_TIMEOUT="${REMOTE_TIMEOUT:-3}"
 FAILOVER_COOLDOWN="${FAILOVER_COOLDOWN:-60}"
+LAST_GOOD_MAX_AGE="${LAST_GOOD_MAX_AGE:-120}"
 DRY_RUN="${DRY_RUN:-0}"
 
 case "$MAX_FAILURES" in
@@ -48,6 +51,9 @@ case "$REMOTE_TIMEOUT" in
 esac
 case "$FAILOVER_COOLDOWN" in
   ''|*[!0-9]*) FAILOVER_COOLDOWN=60 ;;
+esac
+case "$LAST_GOOD_MAX_AGE" in
+  ''|*[!0-9]*|0) LAST_GOOD_MAX_AGE=120 ;;
 esac
 
 require_root() {
@@ -101,6 +107,19 @@ set_failures() {
   printf '%s\n' "$1" >"$FAIL_FILE"
 }
 
+mark_last_good() {
+  date +%s >"$LAST_GOOD_FILE"
+}
+
+last_good_age() {
+  [ -f "$LAST_GOOD_FILE" ] || return 1
+  local last now
+  last=$(tr -dc '0-9' <"$LAST_GOOD_FILE" | head -c 12)
+  case "$last" in ''|*[!0-9]*) return 1 ;; esac
+  now=$(date +%s)
+  echo $((now - last))
+}
+
 local_query() {
   su - omm -c "export GAUSSHOME=$GAUSSHOME; export LD_LIBRARY_PATH=\$GAUSSHOME/lib:\$LD_LIBRARY_PATH; export PATH=\$GAUSSHOME/bin:\$PATH; gs_ctl query -D $DATA" 2>&1
 }
@@ -138,6 +157,7 @@ collect_local() {
   L_DB=$(parse_field "$out" db_state)
   L_SYNC=$(parse_field "$out" sync_percent)
   L_PEER=$(parse_field "$out" peer_state)
+  L_DETAIL=$(parse_field "$out" detail_information)
   [ -n "$L_ROLE" ] || L_ROLE=Stopped
   [ -n "$L_DB" ] || L_DB=Unknown
 }
@@ -230,7 +250,7 @@ do_check() {
     clear_reason
     exit 0
   fi
-  if [ "$L_ROLE" != "Standby" ] || [ "$L_DB" != "Normal" ]; then
+  if [ "$L_ROLE" != "Standby" ]; then
     reset_failures
     log_once "local-$L_ROLE-$L_DB" "SKIP: local role=$L_ROLE db=$L_DB, cannot failover"
     exit 0
@@ -241,6 +261,18 @@ do_check() {
   if [ "$R_SSH" = "1" ] && [ "$R_ROLE" = "Primary" ] && [ "$R_DB" = "Normal" ]; then
     reset_failures
     clear_reason
+    if [ "$L_DB" = "Normal" ] && [ "$L_SYNC" = "100%" ]; then
+      # 记录最近一次健康状态，供主库消失后判断 Need repair 是否可信。
+      mark_last_good
+    fi
+    exit 0
+  fi
+
+  # 主库已不可用后，openGauss 备库可能短暂/持续显示 Need repair；
+  # 此时不能仅凭 db_state != Normal 就放弃，否则真实故障时永远切不过去。
+  if [ "$L_DB" != "Normal" ] && [ "$L_DB" != "Need repair" ]; then
+    reset_failures
+    log_once "local-$L_ROLE-$L_DB" "SKIP: local role=$L_ROLE db=$L_DB detail=${L_DETAIL:-unknown}, cannot failover"
     exit 0
   fi
 
@@ -283,19 +315,33 @@ do_check() {
     exit 0
   fi
 
-  if [ -z "$L_SYNC" ] || [ "$L_SYNC" != "100%" ]; then
-    log_once "sync-$L_SYNC" "SKIP: local sync_percent=${L_SYNC:-unknown}, expected 100%"
+  local sync_ok=0 last_good=""
+  if [ "$L_SYNC" = "100%" ]; then
+    sync_ok=1
+  fi
+  if [ "$L_DB" = "Need repair" ]; then
+    last_good=$(last_good_age || true)
+    if [ -n "$last_good" ] && [ "$last_good" -le "$LAST_GOOD_MAX_AGE" ]; then
+      sync_ok=1
+    fi
+  fi
+  if [ "$sync_ok" -ne 1 ]; then
+    log_once "sync-$L_DB-$L_SYNC" "SKIP: local db=$L_DB sync=${L_SYNC:-unknown} last_good_age=${last_good:-unknown}, expected recent 100%"
     exit 0
+  fi
+  if [ "$L_DB" = "Need repair" ]; then
+    log "local db_state=Need repair after primary loss; last_good_age=${last_good:-unknown}s, allowing failover"
   fi
 
   do_failover
 }
 
 print_status() {
-  local fails last_reason last_attempt disabled running
+  local fails last_reason last_attempt last_good disabled running
   fails=$(get_failures)
   last_reason=$(cat "$REASON_FILE" 2>/dev/null || true)
   last_attempt=$(cat "$ATTEMPT_FILE" 2>/dev/null || true)
+  last_good=$(last_good_age || true)
   disabled=$([ -f "$DISABLE_FILE" ] && echo 1 || echo 0)
   running=$([ -f "$RUNNING_FILE" ] && echo 1 || echo 0)
 
@@ -307,6 +353,7 @@ LOCAL_HOST=$LOCAL_IP
 REMOTE_HOST=$REMOTE_IP
 LOCAL_ROLE=$L_ROLE
 LOCAL_DB_STATE=$L_DB
+LOCAL_DETAIL=${L_DETAIL:-}
 LOCAL_SYNC_PERCENT=${L_SYNC:-}
 LOCAL_PEER_STATE=${L_PEER:-}
 REMOTE_SSH_REACHABLE=$R_SSH
@@ -314,6 +361,8 @@ REMOTE_ROLE=$R_ROLE
 REMOTE_DB_STATE=$R_DB
 FAIL_COUNT=$fails
 MAX_FAILURES=$MAX_FAILURES
+LAST_GOOD_AGE=${last_good:-}
+LAST_GOOD_MAX_AGE=$LAST_GOOD_MAX_AGE
 LAST_REASON=${last_reason:-}
 LAST_ATTEMPT=${last_attempt:-}
 DISABLED=$disabled

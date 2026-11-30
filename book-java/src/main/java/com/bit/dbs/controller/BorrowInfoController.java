@@ -63,9 +63,14 @@ public class BorrowInfoController {
 
     //借一本书
     @PostMapping
-    public ResultBody borrowBook(@RequestBody BorrowInfoData borrowInfo) {
+    public ResultBody borrowBook(@RequestBody BorrowInfoData borrowInfo, HttpSession session) {
         UserUtils.checkPrivilege(Privilege.PRI_READ, "用户借阅权限");
-        Integer userId = borrowInfo.getUserId();
+        // 借阅人必须是当前登录用户，不能使用请求体里的 userId 替别人借书
+        UserStatus status = (UserStatus) session.getAttribute(UserUtils.sessionStatusKey);
+        if (status == null) {
+            throw new BasicException(401, "登录超时，请重新登录");
+        }
+        Integer userId = status.getUserId();
         Integer bookId = borrowInfo.getBookId();
         boolean flag = borrowInfoService.borrowBook(bookId, userId);
         if (!flag) {

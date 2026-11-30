@@ -201,6 +201,9 @@ BEGIN
 END$$
 DELIMITER ;
 
+-- 非 root 应用账号需要函数执行权限。把 book_app@% 换成实际账号后执行：
+-- GRANT EXECUTE ON FUNCTION digital_book.select_stock_func TO 'book_app'@'%';
+
 -- ------------------------------------------------------------
 -- 触发器：与 GaussDB 版 database.sql 行为保持一致
 -- ------------------------------------------------------------

@@ -18,8 +18,11 @@
 │  ├─ src/main/java/com/bit/dbs/    # controller / service / mapper / entity / vo / utils
 │  ├─ src/main/resources/           # application*.yml、MyBatis XML
 │  ├─ book-mysql.sql                # MySQL 建表、初始数据与触发器
-│  ├─ book-gauss.sql                # 高斯建表与初始数据（可选）
-│  ├─ database.sql                  # 高斯函数与触发器（可选）
+│  ├─ book-mysql-upgrade-select-stock.sql # 已有 MySQL 库补库存函数
+│  ├─ book-gauss-init.sql           # 当前 Gauss 建表
+│  ├─ book-gauss-data.sql           # 当前 Gauss 演示数据
+│  ├─ book-gauss.sql                # 历史 Gauss 脚本（勿用于当前初始化）
+│  ├─ database.sql                  # 历史 Gauss 函数/触发器（勿用于当前初始化）
 │  └─ book.sql                      # 历史 MySQL 导出
 ├─ book-vue/                        # 前端 Vue CLI 工程
 │  ├─ public/api.config.json        # 后端地址配置
@@ -36,11 +39,13 @@
 - 用户：用户列表、注册、删除、角色绑定
 - 日志：登录/操作日志、分页、单条删除、Excel 导出
 - 权限：查看数据、增删改数据两级权限，按角色分配
+- 数据库对象：归还触发器 `delete_borrow_info_trigger`、借阅库存函数 `select_stock_func`（后端真实调用）
 
 ## 部署与数据库迁移
 
 - ECS 主备部署、Keepalived VIP 自动切换：[docs/部署计划.md](docs/部署计划.md)
 - openGauss 两节点主备与网站内 failover 演练：[docs/ECS高斯部署计划.md](docs/ECS高斯部署计划.md)
+- 触发器与存储过程：[docs/触发器与存储过程.md](docs/触发器与存储过程.md)
 - MySQL 迁移到高斯数据库：[docs/高斯数据库改造计划.md](docs/高斯数据库改造计划.md)
 
 ## 数据备份与恢复
@@ -122,9 +127,21 @@ systemctl start book-backend
 mysql -uroot -p < book-java/book-mysql.sql
 ```
 
+已有 MySQL 库升级（只补库存函数，不重建表）：
+
+```bash
+mysql -uroot -p digital_book < book-java/book-mysql-upgrade-select-stock.sql
+```
+
+非 root 应用账号还需要 `EXECUTE` 权限，具体账号按实际环境替换：
+
+```sql
+GRANT EXECUTE ON FUNCTION digital_book.select_stock_func TO 'book_app'@'%';
+```
+
 也可以在 `book-java/src/main/resources/application-local.yml` 中写本地配置（已被 `.gitignore` 忽略）。
 
-如需切回 GaussDB / PostgreSQL，设置 `SPRING_PROFILES_ACTIVE=gauss,local`，并依次执行 `book-java/book-gauss.sql` 和 `book-java/database.sql`。
+如需切回 GaussDB / PostgreSQL，设置 `SPRING_PROFILES_ACTIVE=gauss,local`，并依次执行 `book-java/book-gauss-init.sql` 和 `book-java/book-gauss-data.sql`。已有 Gauss 库补库存函数执行 `deploy/ecs/06-stock-function.sql`；`book-gauss.sql` / `database.sql` 是历史文件，不要用于当前部署。
 
 ### 2. 启动后端
 

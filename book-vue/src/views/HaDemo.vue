@@ -12,7 +12,7 @@
         <h1>高可用演练</h1>
         <p>
           两节点主备；本页是手工演练，后台另有自动升主 timer（默认不启用）。
-          点击「模拟主库故障」后，服务器会真实停止
+          点击「执行主库故障演练」后，服务器会真实停止
           <code>192.168.0.197</code> 的 gaussdb，再由本机备库执行
           <code>gs_ctl failover</code> 升为主库。
         </p>
@@ -27,7 +27,7 @@
           :disabled="!canRun"
           :loading="starting"
           @click="openConfirm">
-          模拟主库故障
+          执行主库故障演练
         </el-button>
       </div>
     </section>
@@ -122,7 +122,7 @@
         </div>
         <div ref="terminal" class="terminal-body">
           <div v-if="!logLines.length" class="terminal-empty">
-            等待操作。点击「模拟主库故障」后，这里会实时输出服务器命令结果。
+            等待操作。点击「执行主库故障演练」后，这里会实时输出服务器命令结果。
           </div>
           <div v-for="(line, index) in logLines" :key="index" class="log-line" :class="lineClass(line)">
             {{ line }}
@@ -142,7 +142,7 @@
     </p>
 
     <el-dialog
-      title="确认模拟主库故障"
+      title="确认执行主库故障演练"
       :visible.sync="confirmVisible"
       width="540px"
       :close-on-click-modal="false">

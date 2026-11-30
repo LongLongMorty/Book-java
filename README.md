@@ -36,11 +36,13 @@
 - 用户：用户列表、注册、删除、角色绑定
 - 日志：登录/操作日志、分页、单条删除、Excel 导出
 - 权限：查看数据、增删改数据两级权限，按角色分配
+- 数据库对象：归还触发器 `delete_borrow_info_trigger`、借阅库存函数 `select_stock_func`（后端真实调用）
 
 ## 部署与数据库迁移
 
 - ECS 主备部署、Keepalived VIP 自动切换：[docs/部署计划.md](docs/部署计划.md)
 - openGauss 两节点主备与网站内 failover 演练：[docs/ECS高斯部署计划.md](docs/ECS高斯部署计划.md)
+- 触发器与存储过程：[docs/触发器与存储过程.md](docs/触发器与存储过程.md)
 - MySQL 迁移到高斯数据库：[docs/高斯数据库改造计划.md](docs/高斯数据库改造计划.md)
 
 ## 数据备份与恢复
